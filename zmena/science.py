@@ -232,6 +232,20 @@ def e1rm(weight, reps):
     return (epley_1rm(weight, reps) + brzycki_1rm(weight, reps)) / 2
 
 
+SRPE_DEFAULT = 7  # "hard" on the CR-10 scale: a typical working session of heavy lifting
+
+
+def srpe_load(minutes, rpe=SRPE_DEFAULT):
+    """Session-RPE training load (Foster et al. 2001), rescaled to the hrTSS scale.
+
+    Heart-rate load badly underestimates resistance training (HR stays low between sets while the
+    muscles work hard); session-RPE is the validated alternative for lifting (Day et al. 2004,
+    Sweet et al. 2004). RPE x minutes is divided by 7.5 so 60 min at RPE 7 ~ 56, close to the
+    40-60/h commonly used for hard strength sessions in TSS-based tools.
+    """
+    return rpe * minutes / 7.5
+
+
 def load_for_reps(one_rm, reps, rir=2):
     """Working weight for `reps` with `rir` reps in reserve: the inverse of e1rm at reps + rir
     (RIR-based autoregulation, Zourdos et al. 2016). Rounded to 2.5 kg plates."""

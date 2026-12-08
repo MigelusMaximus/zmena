@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS health_files (name TEXT PRIMARY KEY, size INTEGER, mt
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    # one connection per request; FastAPI may close it on a different thread than the one that opened it
+    conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

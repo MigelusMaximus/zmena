@@ -6,7 +6,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.json(); };
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw Object.assign(new Error(`${p}: ${r.status}`), { status: r.status }); return r.json(); };
 const isNum = (x) => typeof x === "number" && isFinite(x);
 const sum = (a) => a.reduce((s, x) => s + (x || 0), 0);
 
@@ -92,6 +92,10 @@ document.addEventListener("mouseover", (e) => { const el = e.target.closest("[da
 document.addEventListener("mouseout", (e) => { if (e.target.closest("[data-g],[data-tip]")) tipEl.style.display = "none"; });
 document.addEventListener("focusin", (e) => { const el = e.target.closest("[data-g]"); if (el) showTip(el); });
 document.addEventListener("focusout", () => { tipEl.style.display = "none"; });
+document.addEventListener("click", (e) => { // touch screens have no hover: a tap shows the explanation
+  const el = e.target.closest("[data-g],[data-tip]");
+  if (el && !e.target.closest("a, button:not(.info)")) showTip(el); else if (!el) tipEl.style.display = "none";
+});
 
 // ================================================================== sports (fixed colour slot per sport)
 const SPORT_GROUPS = [
@@ -185,6 +189,12 @@ const bars = (label, data, color, stacked = false) => ({
 function chart(id, type, labels, datasets, opts) {
   const el = document.getElementById(id);
   if (!el) return null;
+  const hasData = datasets.some((d) => (d.data || []).some((v) => isNum(v) || (v && isNum(v.y))));
+  if (!hasData) { // say so in words instead of drawing empty axes
+    el.parentElement.classList.add("is-empty");
+    el.parentElement.innerHTML = `<div class="chart-empty">No data yet<span>Your watch hasn't recorded this.</span></div>`;
+    return null;
+  }
   const c = new Chart(el, { type, data: { labels, datasets }, options: opts });
   charts.push(c);
   return c;
@@ -266,18 +276,34 @@ const routes = { "": renderToday, today: renderToday, activities: renderActiviti
   running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals, plan: renderPlan };
 async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
-  document.querySelectorAll("nav a").forEach((a) =>
-    a.classList.toggle("active", a.dataset.route === (name === "activity" ? "activities" : name === "today" ? "" : name)));
+  const current = name === "activity" ? "activities" : name === "today" ? "" : name;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === current));
+  const inMore = !!document.querySelector("nav a.sec.active");
+  $("#nav").classList.remove("open");
+  $("#more-tab").classList.toggle("active", inMore);
+  $("#more-tab").setAttribute("aria-expanded", "false");
   destroyAll();
   tipEl.style.display = "none";
   const app = $("#app");
   app.innerHTML = `<div class="empty">Loading…</div>`;
   try { await (routes[name] || renderToday)(app, arg); } catch (e) {
-    app.innerHTML = `<div class="empty">Could not load this page: ${esc(e.message)}</div>`; console.error(e);
+    const gone = e.status === 404, offline = e instanceof TypeError; // fetch() throws TypeError when the server is down
+    app.innerHTML = `<div class="card empty-state"><h2>${gone ? "Nothing here" : offline ? "Zmena isn't running" : "This page didn't load"}</h2>
+      <p class="muted">${gone ? "This link points to something that isn't in your data: an old bookmark, or an activity from another data folder."
+        : offline ? "The dashboard lost its connection. Start it again with <code>python -m zmena serve</code>, then reload."
+        : "Something went wrong on our side. Reloading usually fixes it; if not, the terminal running Zmena shows the details."}</p>
+      <a class="btn" href="#/">Back to Today</a></div>`;
+    console.error(e);
   }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+$("#more-tab").addEventListener("click", (e) => { // phones: the data pages live behind "More"
+  e.stopPropagation();
+  const open = $("#nav").classList.toggle("open");
+  $("#more-tab").setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("#nav")) $("#nav").classList.remove("open"); });
 const go = (id) => `location.hash='#/activity/${id}'`;
 const themes = ["auto", "dark", "light"];
 function applyTheme(t) {
@@ -300,6 +326,79 @@ function activityRows(list) {
       <div class="s2">${a.distance_m > 100 ? fmt.hmin(a.moving_s) + " · " : ""}load ${fmt.n(a.load)}</div></div></div>`).join("")}</div>`;
 }
 
+// One voice on Today: the headline comes from the plan; readiness explains it, never contradicts it.
+function todayHeadline(plan, r, adh) {
+  const t = plan.days[0], s = r.score;
+  const nx = plan.days.slice(1).find((x) => !["rest", "done", "unavailable"].includes(x.kind));
+  const next = nx ? ` Next up: ${nx.title.replace("Strength: ", "")} on ${nx.weekday}.` : "";
+  if (adh && ["done", "partial", "moved"].includes(adh.status) || t.kind === "done")
+    return `Done for today. Eat, sleep, and let it sink in.${next}`;
+  if (t.kind === "unavailable") return `No training today: you marked it unavailable.${next}`;
+  if (t.kind === "rest")
+    return (s != null && s >= 75 ? "Rest day, and you're well recovered: it will pay off in the next session." :
+      "Rest day: your body is still absorbing recent training.") + next;
+  const base = `Today: ${t.title.replace("Strength: ", "")}, ${t.minutes} min.`;
+  if (s == null) return base;
+  if (s < 55) return `${base} Readiness is low, so keep it light or swap it for a rest day.`;
+  return `${base} ${s >= 75 ? "You're ready for it." : "Fine to train; hold back if something feels off."}`;
+}
+
+// Readiness as a ring: the number is the hero, the arc shows how much of 100 it is
+function readyRing(score) {
+  const R = 54, C = 2 * Math.PI * R, f = isNum(score) ? Math.max(0, Math.min(1, score / 100)) : 0;
+  return `<svg class="ring" viewBox="0 0 132 132" role="img" aria-label="Readiness ${score ?? "unknown"} of 100">
+    <circle cx="66" cy="66" r="${R}" class="ring-track"/>
+    <circle cx="66" cy="66" r="${R}" class="ring-val" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 66 66)"/>
+    <text x="66" y="74" text-anchor="middle" class="ring-n">${score ?? "–"}</text>
+    <text x="66" y="96" text-anchor="middle" class="ring-l">READINESS</text></svg>`;
+}
+
+// The scoreboard: what to do today first, readiness beside it as the reason
+function todayHero(plan, r, adh, rv) {
+  const t = plan.days[0];
+  const st = adh && ["done", "partial", "moved", "swapped"].includes(adh.status) ? ADH[adh.status] : null;
+  const off = ["rest", "done", "unavailable"].includes(t.kind);
+  const meta = off ? "" : `${t.minutes} min · ${intensity(t)}`; // a rest day needs no "Rest" subtitle
+  const comps = r.components.map((c) => `<div class="th-c" data-tip="${esc(c.name + ": " + c.detail)}"><span>${c.name}</span><b>${c.score}</b>
+    <div class="meter"><span style="width:${c.score}%"></span></div></div>`).join("");
+  return `<section class="today-hero">
+    <div class="th-main">
+      <div class="eyebrow">Today's session${t.deload ? " · deload week" : ""}</div>
+      <h2 class="th-title"><span class="ki" aria-hidden="true">${KIND_ICON[t.kind] || "●"}</span>${esc(t.title)}</h2>
+      ${st || meta ? `<div class="th-meta">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span> <span>${esc(adh.note)}</span>` : esc(meta)}</div>` : ""}
+      <p class="th-advice">${esc(todayHeadline(plan, r, adh))}</p>
+      ${t.steps.length && !st ? `<ul class="th-steps">${t.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      <div class="th-acts"><a class="btn" href="#/plan">See the week</a>
+        ${isNum(r.recovery_left_h) && r.recovery_left_h > 0 ? `<span class="th-rec">Garmin recovery: ${fmt.n(r.recovery_left_h)} h left</span>` : ""}</div>
+    </div>
+    <div class="th-side">
+      ${readyRing(r.score)}
+      ${rv ? chip(rv[0], rv[1]) : ""}
+      <div class="th-comps">${comps}</div>
+    </div>
+  </section>`;
+}
+
+function renderWelcome(app) { // first run: no activities yet
+  app.innerHTML = `
+    ${head("Welcome to Zmena", "See what's changing: your training, recovery and progress, from your own Garmin.")}
+    <div class="card welcome">
+      <h2>Get your first numbers in about two minutes</h2>
+      <ol class="steps">
+        <li><b>Plug your Garmin watch into this computer</b> with its USB cable.</li>
+        <li><b>Open a terminal in the Zmena folder and run</b> <code>python -m zmena watch</code>. It copies your activities, sleep and HRV, then analyses them.</li>
+        <li><b>Reload this page.</b> Your readiness, athlete shape and a first training plan appear.</li>
+      </ol>
+      <p class="muted">Have a Garmin Connect export instead? Run <code>python -m zmena import &lt;folder&gt;</code>. Your data never leaves this computer.</p>
+    </div>
+    ${section("What you'll get")}
+    <div class="grid g3">
+      ${card("Know what to do today", "", `<p class="muted" style="margin:0">A 7-day plan with real weights and paces from your own data, adjusted to how recovered you are.</p>`)}
+      ${card("See your athlete shape", "", `<p class="muted" style="margin:0">Engine, speed, strength, volume, consistency and recovery, compared with real population norms.</p>`)}
+      ${card("Level up", "", `<p class="muted" style="margin:0">Goals with honest forecasts and 13 skills that unlock as you improve.</p>`)}
+    </div>`;
+}
+
 function withinReach(g) { // skills closest to their next level, and your goals
   const near = g.skills.filter((s) => s.next != null && s.value != null && s.progress >= 0.5)
     .sort((a, b) => b.progress - a.progress).slice(0, 3);
@@ -312,38 +411,49 @@ function withinReach(g) { // skills closest to their next level, and your goals
     `<h3 class="area-h">Your goals</h3>` + (goalRows || `<p class="muted" style="margin:0">No goals yet. <a href="#/goals">Set one</a>.</p>`);
 }
 
+// Session RPE on Foster's CR-10 scale: heart rate can't see lifting, so how hard it felt sets the load
+const RPE_WORDS = { 1: "Very easy", 2: "Easy", 3: "Moderate", 4: "Somewhat hard", 5: "Hard", 6: "Hard", 7: "Very hard", 8: "Very hard", 9: "Near max", 10: "Maximal" };
+function rpeWidget(id, current = null) {
+  return `<div class="rpe" data-rpe-for="${id}">
+    <div class="rpe-scale" role="group" aria-label="How hard was it, 1 to 10">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
+      `<button type="button" data-rpe="${n}" class="${current === n ? "on" : ""}" aria-pressed="${current === n}" title="${n}: ${RPE_WORDS[n]}">${n}</button>`).join("")}</div>
+    <div class="rpe-ends muted small"><span>Very easy</span><span>Hard</span><span>Maximal</span></div>
+    <div class="rpe-msg small"></div></div>`;
+}
+function wireRpe(root, onSaved) {
+  root.querySelectorAll("[data-rpe-for]").forEach((w) => w.querySelectorAll("[data-rpe]").forEach((b) => b.addEventListener("click", async () => {
+    const n = Number(b.dataset.rpe), msg = w.querySelector(".rpe-msg");
+    const res = await post(`/api/activity/${w.dataset.rpeFor}/rpe`, { rpe: n });
+    if (!res.ok) { msg.textContent = "Could not save."; return; }
+    const out = await res.json();
+    w.querySelectorAll("[data-rpe]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    msg.textContent = `Saved: ${n}, ${RPE_WORDS[n].toLowerCase()}. Training load for this session is now ${fmt.n(out.load)}.`;
+    if (onSaved) onSaved(out);
+  })));
+}
+
 async function renderToday(app) {
   const [d, plan, gl] = await Promise.all([api("/api/overview"), api("/api/plan"), api("/api/goals")]);
+  const todayAdh = (await api("/api/adherence?days=7")).days.find((x) => x.date === todayIso());
   const L = d.load, r = d.readiness;
+  if (!L.dates.length) return renderWelcome(app);
   const i = L.dates.length - 1, i28 = Math.max(0, i - 28);
   const ctlChange = L.ctl[i28] > 1 ? ((L.ctl[i] - L.ctl[i28]) / L.ctl[i28]) * 100 : null;
   const fv = V.form(L.tsb[i]), av = V.acwr(L.acwr[i]), rv = V.readiness(r.score);
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const mini = r.components.map((c) => `<div><div class="lbl"><span>${c.name}</span><b>${c.score}</b></div>
-      <div class="meter"><span style="width:${c.score}%"></span></div><div class="d">${esc(c.detail)}</div></div>`).join("");
-
   app.innerHTML = `
     ${head(greet, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}
-    <div class="card"><div class="hero">
-      <div class="score"><div class="big">${r.score ?? "–"}</div><div class="cap">${term("readiness")}</div></div>
-      <div>${rv ? chip(rv[0], rv[1]) : ""}
-        <div class="advice">${esc(r.advice)}</div>
-        ${isNum(r.recovery_left_h) && r.recovery_left_h > 0 ? `<p class="muted" style="margin:-6px 0 14px">Garmin recovery time left: ${fmt.n(r.recovery_left_h)} h</p>` : ""}
-        <div class="mini-bars">${mini}</div></div>
-    </div></div>
+    ${todayHero(plan, r, todayAdh, rv)}
+
+    ${d.rpe_prompt ? card("How hard was your last lift?",
+      `${fmt.rel(d.rpe_prompt.start_time_t)} · ${d.rpe_prompt.minutes} min of strength. Heart rate can't see lifting, so how hard it felt sets its training load.`,
+      rpeWidget(d.rpe_prompt.id), "rpe-card") : ""}
 
     <div class="grid g-2-1">
-      ${card(`Today's plan <a class="more" href="#/plan">See the week →</a>`, esc(plan.theme), sessionCard(plan.days[0]) +
-        (plan.days[0].kind === "rest" || plan.days[0].kind === "done" ? (() => {
-          const nx = plan.days.find((x) => x.kind !== "rest" && x.kind !== "done");
-          return nx ? `<p class="muted" style="margin:12px 0 0">Next: <b>${esc(nx.title)}</b> on ${esc(nx.weekday)}.</p>` : "";
-        })() : ""))}
+      ${card(`What Zmena noticed <span class="count">${d.insights.length}</span>`, "", insightList(d.insights, 3) + (d.insights.length > 3 ? `<button class="more-btn" id="more-ins" type="button">Show all ${d.insights.length}</button>` : ""))}
       ${card(`Within reach <a class="more" href="#/goals">Goals →</a>`, "", withinReach(gl))}
     </div>
-
-    ${section("What Zmena noticed", `${d.insights.length} findings`)}
-    ${card("", "", insightList(d.insights, 6))}
 
     ${section("Training status")}
     <div class="grid g4">
@@ -364,6 +474,9 @@ async function renderToday(app) {
       ${card(term("load", "Daily training load"), "Last 6 weeks. Shaded band = 80–130% of your average day in this period.", canvas("dload"))}
     </div>`;
 
+  wireRpe(app);
+  const moreBtn = $("#more-ins");
+  if (moreBtn) moreBtn.addEventListener("click", () => { moreBtn.parentElement.innerHTML = insightList(d.insights, 99); });
   const n = Math.min(120, L.dates.length), s = L.dates.length - n;
   const lbl = L.dates.slice(s).map(fmt.dshort);
   const pmc = chart("pmc", "line", lbl, [line("Fitness", L.ctl.slice(s), seriesColor(1), true), line("Fatigue", L.atl.slice(s), seriesColor(2))], options({}));
@@ -381,6 +494,55 @@ async function renderToday(app) {
   const recent = L.load.slice(s42), avg = sum(recent) / recent.length;
   chart("dload", "bar", L.dates.slice(s42).map(fmt.dshort), [bars("Load", recent, seriesColor(1))],
     options({ band: { from: avg * 0.8, to: avg * 1.3, color: alpha(css("--good"), 0.10) } }));
+  maybeTour();
+}
+
+// ---------- first-run tour: three steps on Today, shown once. Esc, Skip or a click outside ends it.
+const TOUR_KEY = "zmena.tour.v1";
+const TOUR = [
+  { el: ".th-main", title: "Your session for today", body: "Zmena plans every day from your focus, your goals and how recovered you are. Each session says why it's there." },
+  { el: ".th-side", title: "Readiness", body: "One score from sleep, HRV, resting heart rate and recent load. Low readiness makes the plan back off by itself." },
+  { el: 'nav a[data-route="plan"]', title: "Your week", body: "The full 7 days, real weights and paces, and how much of the plan you actually did. Move or skip any day." },
+];
+function maybeTour() {
+  let seen = true;
+  try { seen = localStorage.getItem(TOUR_KEY) === "done"; } catch (e) { /* private mode: never nag */ }
+  if (!seen && $(".today-hero")) tourStep(0);
+}
+function endTour() {
+  try { localStorage.setItem(TOUR_KEY, "done"); } catch (e) { /* ignore */ }
+  document.querySelectorAll(".tour-pop").forEach((x) => x.remove());
+  document.querySelectorAll(".tour-focus").forEach((x) => x.classList.remove("tour-focus"));
+  document.removeEventListener("keydown", tourKey); window.removeEventListener("hashchange", endTour);
+}
+function tourKey(e) { if (e.key === "Escape") endTour(); }
+function tourStep(i) {
+  document.querySelectorAll(".tour-pop").forEach((x) => x.remove());
+  document.querySelectorAll(".tour-focus").forEach((x) => x.classList.remove("tour-focus"));
+  const st = TOUR[i], target = st && [...document.querySelectorAll(st.el)].find((x) => x.offsetParent !== null);
+  if (!target) return endTour();
+  target.classList.add("tour-focus");
+  if (i === 0) { document.addEventListener("keydown", tourKey); window.addEventListener("hashchange", endTour); }
+  const pop = document.createElement("div");
+  pop.className = "tour-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-labelledby", "tour-t");
+  pop.innerHTML = `<div class="tour-n">${i + 1} of ${TOUR.length}</div><h3 id="tour-t">${esc(st.title)}</h3><p>${esc(st.body)}</p>
+    <div class="tour-acts"><button type="button" class="tour-skip">${i < TOUR.length - 1 ? "Skip tour" : ""}</button>
+    <button type="button" class="btn tour-next">${i < TOUR.length - 1 ? "Next" : "Got it"}</button></div>`;
+  document.body.appendChild(pop);
+  pop.querySelector(".tour-skip").addEventListener("click", endTour);
+  pop.querySelector(".tour-next").addEventListener("click", () => (i < TOUR.length - 1 ? tourStep(i + 1) : endTour()));
+  // place it: below the target if there's room, else above; never off-screen
+  const fixedTarget = getComputedStyle(target.closest("nav") || target).position === "fixed";
+  if (!fixedTarget) target.scrollIntoView({ block: "center", behavior: "instant" });
+  const t = target.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight, M = 12;
+  const nav = $("#nav"), nr = nav.getBoundingClientRect(); // the phone tab bar is fixed at the bottom: stay above it
+  const floor = getComputedStyle(nav).position === "fixed" && nr.top > innerHeight / 2 ? nr.top : innerHeight;
+  let top = t.bottom + M <= floor - ph - M ? t.bottom + M : t.top - ph - M;
+  let left = t.left > innerWidth / 2 && t.right + M + pw > innerWidth ? t.left - pw - M : t.left;
+  if (t.right + M + pw < innerWidth && t.width < 260) { left = t.right + M; top = t.top; } // a nav link: to its side
+  pop.style.top = Math.max(M, Math.min(top, floor - ph - M)) + "px";
+  pop.style.left = Math.max(M, Math.min(left, innerWidth - pw - M)) + "px";
+  pop.querySelector(".tour-next").focus({ preventScroll: true });
 }
 
 // ================================================================== Activities
@@ -442,6 +604,10 @@ async function renderActivity(app, id) {
     isNum(a.recovery_min) ? verdictRow(term("recovery"), fmt.n(a.recovery_min / 60) + " h") : "",
   ].join("");
   groups.push(["Effort", effort]);
+  if (a.sub_sport === "strength_training") {
+    const src = { you: "your rating", watch: "rated on the watch", default: "not rated yet: counted as 7, very hard" }[d.rpe_source];
+    groups.push(["How hard it felt", `<div class="rpe-box"><p class="muted small" style="margin:0 0 8px">Sets this session's training load (session RPE × minutes). Now: ${src}.</p>${rpeWidget(a.id, d.rpe_source === "default" ? null : d.rpe)}</div>`]);
+  }
   if (isRun) {
     groups.push(["Efficiency", [
       isNum(m.decoupling_pct) ? verdictRow(term("decoupling"), fmt.n(m.decoupling_pct, 1) + "%", V.decoupling(m.decoupling_pct),
@@ -497,7 +663,8 @@ async function renderActivity(app, id) {
       ${isRun ? tile("Pace", fmt.paceSpeed(a.avg_speed)) : tile(term("volume"), m.volume_kg ? fmt.n(m.volume_kg) + "<small>kg</small>" : "–")}
       ${tile("Avg heart rate", (a.avg_hr ?? "–") + "<small>bpm</small>", `max ${a.max_hr ?? "–"}`)}
       ${tile(term("load"), fmt.n(m.load))}
-      ${tile(term("te", "Training effect"), fmt.n(a.aerobic_te, 1), V.te(a.aerobic_te) ? chip(...V.te(a.aerobic_te)) : "")}
+      ${isNum(a.aerobic_te) ? tile(term("te", "Training effect"), fmt.n(a.aerobic_te, 1), V.te(a.aerobic_te) ? chip(...V.te(a.aerobic_te)) : "")
+        : tile("How hard", d.rpe_source === "default" ? "–" : `${d.rpe}<small>/10</small>`, d.rpe_source === "default" ? "not rated yet" : d.rpe_source === "you" ? "your rating" : "watch rating")}
     </div>
     <div class="grid ${d.track.length ? "g-2-1" : "g2"}">
       ${d.track.length ? `<div class="card map-card"><div id="map"></div></div>` : ""}
@@ -932,7 +1099,7 @@ async function renderProfile(app) {
         ${d.focus ? `<div class="focus"><div class="label">Focus next: ${esc(d.focus.label)}</div><p>${esc(d.focus.text)}</p></div>` : ""}
         <div class="label" style="margin-top:18px">Biggest change in ${d.weeks_back} weeks</div>
         <p>${moverText}</p>
-        <button class="btn" id="share-btn" type="button">Download share card</button>
+        ${d.axes.some((k) => isNum(d.now[k].score)) ? `<button class="btn" id="share-btn" type="button">Download share card</button>` : ""}
       </div>
     </div>
     ${section("The six scores", "hover a score's data label to see what it's compared against")}
@@ -952,7 +1119,7 @@ async function renderProfile(app) {
     $("#by-msg").textContent = r.ok ? "Saved." : "Could not save.";
     if (r.ok) setTimeout(route, 400);
   });
-  $("#share-btn").addEventListener("click", () => downloadShareCard(d));
+  if ($("#share-btn")) shareButton($("#share-btn"), () => downloadShareCard(d));
 }
 
 // ================================================================== Goals & skills
@@ -1082,20 +1249,52 @@ async function renderGoals(app) {
 }
 
 // ================================================================== Plan (coach mode)
-const KIND_ICON = { lower: "▲", upper: "▲", full: "▲", threshold: "◆", intervals: "◆", easy: "●", long: "●", zone2: "●", rest: "○", done: "✓" };
-const intensity = (s) => (s.kind === "rest" || s.kind === "done" ? "Recovery" : s.hard ? "Hard" : "Easy");
+const KIND_ICON = { lower: "▲", upper: "▲", full: "▲", full_b: "▲", threshold: "◆", intervals: "◆", easy: "●", long: "●", zone2: "●", rest: "○", done: "✓" };
+const intensity = (s) => (s.deload ? "Deload" : s.kind === "unavailable" ? "Off" : s.kind === "rest" ? "Rest" : s.kind === "done" ? "Done" : s.hard ? "Hard" : "Easy");
 
-function sessionCard(s, { compact = false } = {}) {
-  const isToday = s.date === new Date().toLocaleDateString("en-CA");
+// plan-vs-reality statuses: icon + label always travel with the colour
+const ADH = {
+  done: ["✓", "Done", "good"], partial: ["½", "Partly done", "warning"], moved: ["↔", "Moved", "good"],
+  swapped: ["⇄", "Swapped", "info"], missed: ["✕", "Missed", "critical"], rest: ["·", "Rest", "muted"],
+  extra: ["+", "Extra", "info"], unavailable: ["–", "Unavailable", "muted"], today: ["○", "To do", "accent"], no_plan: ["", "No plan", "muted"],
+};
+const todayIso = () => new Date().toLocaleDateString("en-CA");
+
+function sessionCard(s, { compact = false, status = null, actions = false, override = null } = {}) {
+  const isToday = s.date === todayIso();
   const day = isToday ? "Today" : `${s.weekday}`;
-  const off = s.kind === "rest" || s.kind === "done";
+  const off = s.kind === "rest" || s.kind === "done" || s.kind === "unavailable";
+  const st = status && ["done", "partial", "moved", "swapped"].includes(status.status) ? ADH[status.status] : null;
+  const btns = !actions ? "" : override === "unavailable"
+    ? `<button class="link-btn" data-day="${s.date}" data-act="clear">I can train after all</button>`
+    : (isToday && !off && !st ? `<button class="link-btn" data-day="${s.date}" data-act="done">Done without watch</button>` : "") +
+      (override === "done" ? `<button class="link-btn" data-day="${s.date}" data-act="clear">Undo “done”</button>` :
+        !st && !(isToday && off) ? `<button class="link-btn" data-day="${s.date}" data-act="unavailable">Can't train this day</button>` : "");
   return `<div class="sess ${off ? "off" : s.hard ? "hard" : "easy"} ${isToday ? "today" : ""}">
     <div class="sh"><div><div class="sd">${day} <span class="muted">${fmt.dshort(s.date)}</span></div>
       <div class="st"><span class="ki" aria-hidden="true">${KIND_ICON[s.kind] || "●"}</span>${esc(s.title)}</div></div>
-      <div class="sm">${s.minutes ? `<b>${s.minutes} min</b>` : ""}<span class="it">${intensity(s)}</span></div></div>
-    ${compact && off ? "" : `<ul>${s.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
+      <div class="sm">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span>` : s.minutes ? `<b>${s.minutes} min</b>` : ""}<span class="it">${st ? esc(status.note) : intensity(s)}</span></div></div>
+    ${(compact && off) || !s.steps.length ? "" : `<ul>${s.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
     ${compact ? "" : `<div class="why">${esc(s.why)}</div>`}
+    ${btns ? `<div class="acts">${btns}</div>` : ""}
   </div>`;
+}
+
+function adherenceCalendar(a) {
+  const days = a.days, first = new Date(days[0].date + "T12:00:00");
+  const pad = (first.getDay() + 6) % 7; // Monday-first grid
+  const cells = Array(pad).fill(`<div class="cal-c empty"></div>`).concat(days.map((d) => {
+    const s = ADH[d.status] || ADH.no_plan;
+    const tip = `${fmt.dshort(d.date)}: ${d.planned ? d.planned.title : "no plan"}. ${s[1]}${d.note ? " (" + d.note + ")" : ""}`;
+    return `<div class="cal-c s-${d.status}" data-tip="${esc(tip)}"><span class="dn">${new Date(d.date + "T12:00:00").getDate()}</span>
+      <span class="ic a-${s[2]}">${s[0]}</span><span class="lb">${d.planned && !["rest", "unavailable"].includes(d.planned.kind) && d.planned.kind !== "done" ? esc(d.planned.title.replace("Strength: ", "")) : ""}</span></div>`;
+  }));
+  const head = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((x) => `<div class="cal-h">${x}</div>`).join("");
+  const weeks = a.weeks.filter((w) => w.planned).map((w) => `<div class="kv"><span>Week of ${fmt.dshort(w.week)}</span>
+    <span>${fmt.n(w.done, w.done % 1 ? 1 : 0)} of ${w.planned} sessions · <b>${w.pct}%</b></span></div>`).join("");
+  const keys = ["done", "partial", "moved", "swapped", "missed", "extra", "rest"].map((k) => `<span><i class="a-${ADH[k][2]}">${ADH[k][0]}</i>${ADH[k][1]}</span>`).join("");
+  return `<div class="cal">${head}${cells.join("")}</div><div class="legend cal-key">${keys}</div>` +
+    (weeks ? `<div style="margin-top:8px">${weeks}</div>` : `<p class="muted" style="margin:8px 0 0">Zmena started remembering your plan on ${fmt.dshort(a.first_plan || todayIso())}. Matching starts filling in from here: every synced session is checked against what was planned.</p>`);
 }
 
 function reportBlock(r) {
@@ -1119,33 +1318,68 @@ function reportBlock(r) {
 
 async function renderPlan(app) {
   const [p, r] = await Promise.all([api("/api/plan"), api("/api/report")]);
+  const adh = await api("/api/adherence"); // after /api/plan, so today's plan is already remembered
   const pc = p.paces;
+  const byDate = Object.fromEntries(adh.days.map((d) => [d.date, d]));
+  const away = new Set(p.unavailable_weekdays);
+  const avail = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n, i) =>
+    `<button type="button" class="wd ${away.has(i) ? "" : "on"}" data-wd="${i}" aria-pressed="${!away.has(i)}">${n}</button>`).join("");
   app.innerHTML = `
     ${head("Your week", "A rolling 7-day plan built from your focus, your goals and how recovered you are. It updates every time you sync.")}
     <div class="card plan-hero">
-      <div><div class="label">This week's theme</div><div class="name">${esc(p.theme)}</div><p class="muted" style="margin:4px 0 0">${esc(p.reason)}</p></div>
+      <div><div class="label">This week's theme</div><div class="name">${esc(p.theme)}</div><p class="muted" style="margin:4px 0 0">${esc(p.reason)}</p>
+        ${p.deload ? `<p class="block-line"><b>Deload</b> until ${fmt.dshort(p.deload.end)} · <button type="button" class="link-btn" id="skip-deload">I feel fresh, skip it</button></p>`
+          : p.starter ? "" : `<p class="block-line" data-tip="Zmena plans a lighter week after 4–6 hard weeks (sooner if readiness, recovery or how your lifts feel say you're tired). Light weeks you take on your own count too.">Build week <b>${p.build_weeks + 1}</b> · lighter week after week 5</p>`}</div>
       <div class="plan-stats">
-        <div><b>${p.training_days}</b><span>training days<br><span class="muted">you averaged ${fmt.n(p.recent_days, 1)}</span></span></div>
-        <div><b>${fmt.n(p.planned_min / 60, 1)} h</b><span>planned<br><span class="muted">you averaged ${fmt.n(p.recent_min / 60, 1)} h</span></span></div>
+        <div><b>${p.training_days}</b><span>training days<br><span class="muted">${p.recent_days ? "you averaged " + fmt.n(p.recent_days, 1) : "new routine"}</span></span></div>
+        <div><b>${fmt.n(p.planned_min / 60, 1)} h</b><span>planned<br><span class="muted">${p.recent_min ? "you averaged " + fmt.n(p.recent_min / 60, 1) + " h" : "a gentle start"}</span></span></div>
         <div><b>${p.readiness ?? "–"}</b><span>${term("readiness")}<br><span class="muted">today</span></span></div>
       </div>
       <a class="btn" href="/api/plan.ics" download>Add to calendar</a>
     </div>
     ${p.notes.length ? `<div class="card notes">${p.notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : ""}
     ${p.hold ? `<div class="card notes"><p>Holding the load steady this week: recovery or the load spike says you shouldn't add more yet.</p></div>` : ""}
-    <div class="week">${p.days.map((s) => sessionCard(s)).join("")}</div>
+    <div class="avail"><span class="muted">Days you can usually train:</span>${avail}<span id="wd-msg" class="muted small"></span></div>
+    <div class="week">${p.days.map((s) => sessionCard(s, { status: byDate[s.date], actions: true, override: p.overrides[s.date] })).join("")}</div>
+
+    ${section("Plan vs reality", adh.pct != null ? `${adh.pct}% of planned sessions done, last 4 weeks` : "last 4 weeks")}
+    ${card("", "", adherenceCalendar(adh))}
 
     ${section("Last week", `${fmt.dshort(r.week_start)} – ${fmt.dshort(r.week_end)}`)}
-    ${card("", "", reportBlock(r))}
+    ${card("", "", reportBlock(r) + (r.sessions ? `<div class="share-row"><button class="btn" id="week-share">Download week card</button><span class="muted small">A 1200×630 image for a story or a group chat. Nothing is uploaded.</span></div>` : ""))}
 
     ${section("How this plan is built")}
     <div class="grid g2">
       ${card("Your numbers", "", `<div class="verdicts">
         ${pc ? verdictRow("Easy pace", `${fmt.pace(pc.easy[0])}–${fmt.pace(pc.easy[1])} /km`) + verdictRow("Threshold pace", fmt.pace(pc.threshold) + " /km") + verdictRow("Interval pace", fmt.pace(pc.interval) + " /km") : ""}
-        ${Object.entries({ squat: "Squat", bench_press: "Bench press", deadlift: "Deadlift" }).map(([k, n]) => verdictRow(`${n} (est. 1RM)`, p.e1rm[k] ? fmt.n(p.e1rm[k], 1) + " kg" : "not enough data")).join("")}
-      </div>`)}
+      </div>
+      <form id="rm-form" class="rm-form"><div class="label small muted">1-rep max used for your weights. Know yours? Enter it and every session updates.</div>
+        ${Object.entries({ squat: "Squat", bench_press: "Bench press", deadlift: "Deadlift" }).map(([k, n]) => `<label><span>${n}</span>
+          <input type="number" min="10" max="500" step="0.5" name="${k}" value="${p.e1rm_source[k] === "you" ? p.e1rm[k] : ""}" placeholder="${p.e1rm[k] ? fmt.n(p.e1rm[k], 1) + " (estimated)" : "not enough data"}"> kg</label>`).join("")}
+        <button class="btn" type="submit">Save</button> <span id="rm-msg" class="muted small"></span></form>`)}
       ${card("Rules", "", `<ul class="rules">${p.principles.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
     </div>`;
+
+  if ($("#week-share")) shareButton($("#week-share"), () => downloadWeekCard(r));
+  const skip = $("#skip-deload");
+  if (skip) skip.addEventListener("click", async () => { skip.disabled = true; if ((await post("/api/plan/deload/skip", {})).ok) route(); });
+  app.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    const res = await post("/api/plan/day", { date: b.dataset.day, action: b.dataset.act });
+    if (res.ok) route(); else { b.disabled = false; alert("Could not update this day."); }
+  }));
+  $("#rm-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries([...new FormData(e.target)].map(([k, x]) => [k, x ? Number(x) : null]));
+    const res = await post("/api/settings", { lift_1rm: v });
+    if (res.ok) route(); else $("#rm-msg").textContent = (await res.json()).detail || "Could not save.";
+  });
+  app.querySelectorAll("[data-wd]").forEach((b) => b.addEventListener("click", async () => {
+    const i = Number(b.dataset.wd);
+    away.has(i) ? away.delete(i) : away.add(i);
+    const res = await post("/api/settings", { unavailable_weekdays: [...away] });
+    if (res.ok) route(); else { away.has(i) ? away.delete(i) : away.add(i); $("#wd-msg").textContent = (await res.json()).detail; }
+  }));
 }
 
 // focus mode reorders the nav: your main sport first
@@ -1157,32 +1391,105 @@ async function applyFocus() {
 }
 applyFocus();
 
-function downloadShareCard(d) { // 1200×630 PNG, always light so it reads anywhere
-  const c = { grid: "#e4e6ea", text: "#15171a", text2: "#545a64", text3: "#7a808a", accent: "#257de0", then: "#9aa0a8", surface: "#ffffff", goal: "#6a4ce2" };
-  const W = 1200, H = 630;
-  const lines = d.axes.map((k, i) => `<text x="700" y="${292 + i * 44}" font-size="22" fill="${c.text2}">${esc(d.labels[k])}</text>
-    <text x="1100" y="${292 + i * 44}" font-size="22" font-weight="700" text-anchor="end" fill="${c.text}">${d.now[k].score ?? "–"}</text>`).join("");
-  const radar = radarSVG(d, c, { size: 560, hover: false, attrs: `x="40" y="40" width="560" height="560"` });
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
-    <rect width="${W}" height="${H}" fill="#f4f5f7"/><rect x="20" y="20" width="${W - 40}" height="${H - 40}" rx="28" fill="#fff"/>
-    ${radar}
-    <text x="700" y="120" font-size="20" fill="${c.text3}" letter-spacing="1">MY ATHLETE SHAPE</text>
-    <text x="700" y="180" font-size="54" font-weight="750" fill="${c.text}" letter-spacing="-1">${esc(d.archetype.name)}</text>
-    <text x="700" y="226" font-size="22" fill="${c.text2}">${esc(d.overall_name)} ${d.overall ?? "–"} · ${esc(new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</text>
-    ${lines}
-    <g transform="translate(700 560)"><rect width="30" height="30" rx="9" fill="${c.accent}"/>
-      <path d="M8.9 9.8H20.6L9.4 20.1h6.7L21.7 14.3" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21.7" cy="14.3" r="2.3" fill="#fff"/>
-      <text x="42" y="23" font-size="24" font-weight="750" letter-spacing="-0.8" fill="${c.text}">zmena</text>
-      <text x="400" y="22" font-size="18" text-anchor="end" fill="${c.text3}">see what's changing</text></g>
-  </svg>`;
-  const img = new Image();
-  img.onload = () => {
-    const cv = document.createElement("canvas"); cv.width = W * 2; cv.height = H * 2;
-    const g = cv.getContext("2d"); g.scale(2, 2); g.drawImage(img, 0, 0);
-    const a = document.createElement("a"); a.download = "zmena-athlete-shape.png"; a.href = cv.toDataURL("image/png"); a.click();
-  };
-  img.onerror = () => alert("Sorry, the share card could not be drawn in this browser.");
-  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+// ---------- share cards: 1200×630 PNGs in the ink style. An SVG drawn as an image can't load
+// web fonts, so Barlow Condensed is fetched once and embedded as base64.
+let _cardFonts = null;
+function cardFonts() {
+  if (!_cardFonts) {
+    const b64 = (url) => fetch(url).then((r) => r.ok ? r.blob() : Promise.reject(r.status)).then((b) => new Promise((ok, no) => {
+      const f = new FileReader(); f.onload = () => ok(f.result.split(",")[1]); f.onerror = no; f.readAsDataURL(b);
+    }));
+    _cardFonts = Promise.all([b64("/static/fonts/BarlowCondensed-SemiBold.ttf"), b64("/static/fonts/BarlowCondensed-Bold.ttf")])
+      .then(([semi, bold]) => `@font-face{font-family:"ZD";font-weight:600;src:url(data:font/ttf;base64,${semi}) format("truetype")}
+        @font-face{font-family:"ZD";font-weight:700;src:url(data:font/ttf;base64,${bold}) format("truetype")}`)
+      .catch(() => { _cardFonts = null; return ""; }); // no font: fall back to the system face, try again next time
+  }
+  return _cardFonts;
 }
+const CARD = { W: 1200, H: 630, ink: "#0f1318", panel: "#161b22", text: "#eef1f5", text2: "#9ba5b3", text3: "#6b7684", line: "rgba(255,255,255,0.10)", accent: "#6fb0ff", up: "#4cc38a", down: "#ff8a7a" };
+const D = `font-family="ZD,'Barlow Condensed',Bahnschrift,'Arial Narrow',sans-serif"`;
+function cardFrame(body, fontCss) {
+  const { W, H } = CARD;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
+    <style>${fontCss}</style>
+    <defs><linearGradient id="zg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#161d27"/><stop offset="1" stop-color="${CARD.ink}"/></linearGradient></defs>
+    <rect width="${W}" height="${H}" fill="url(#zg)"/>
+    <rect x="0" y="0" width="${W}" height="6" fill="${CARD.accent}"/>
+    ${body}
+    <g transform="translate(64 556)"><rect width="34" height="34" rx="10" fill="#257de0"/>
+      <path d="M10 11.1H23.4L10.6 22.9h7.6L24.6 16.3" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24.6" cy="16.3" r="2.6" fill="#fff"/>
+      <text x="46" y="26" font-size="28" font-weight="750" letter-spacing="-0.9" fill="${CARD.text}">zmena</text></g>
+    <text x="${W - 64}" y="583" font-size="18" text-anchor="end" fill="${CARD.text3}">free and local · see what's changing</text>
+  </svg>`;
+}
+async function downloadCard(body, filename) {
+  const svg = cardFrame(body, await cardFonts());
+  const img = new Image();
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); })
+    .catch(() => { throw new Error("draw"); });
+  const cv = document.createElement("canvas"); cv.width = CARD.W * 2; cv.height = CARD.H * 2;
+  const g = cv.getContext("2d"); g.scale(2, 2); g.drawImage(img, 0, 0);
+  const a = document.createElement("a"); a.download = filename; a.href = cv.toDataURL("image/png"); a.click();
+  return svg;
+}
+function shareButton(btn, make) { // disable while drawing, explain failures inline
+  btn.addEventListener("click", async () => {
+    const label = btn.textContent; btn.disabled = true; btn.textContent = "Drawing…";
+    try { await make(); } catch (e) { alert("Sorry, the share card could not be drawn in this browser."); }
+    btn.disabled = false; btn.textContent = label;
+  });
+}
+
+function shapeCardBody(d) {
+  const c = { grid: "rgba(255,255,255,0.14)", text: CARD.text, text2: CARD.text2, text3: CARD.text3, accent: CARD.accent, then: "#5c6672", surface: CARD.ink, goal: "#b49cff" };
+  const radar = radarSVG(d, c, { size: 500, hover: false, attrs: `x="40" y="40" width="500" height="500"` });
+  const rows = d.axes.map((k, i) => {
+    const s = d.now[k].score, y = 284 + i * 38;
+    return `<text x="640" y="${y}" font-size="20" fill="${CARD.text2}">${esc(d.labels[k])}</text>
+      <rect x="820" y="${y - 12}" width="240" height="6" rx="3" fill="${CARD.line}"/>
+      ${s != null ? `<rect x="820" y="${y - 12}" width="${Math.max(6, 2.4 * s)}" height="6" rx="3" fill="${CARD.accent}"/>` : ""}
+      <text x="1136" y="${y + 2}" ${D} font-size="28" font-weight="700" text-anchor="end" fill="${CARD.text}">${s ?? "–"}</text>`;
+  }).join("");
+  return `${radar}
+    <text x="640" y="110" font-size="18" font-weight="600" letter-spacing="3" fill="${CARD.accent}">MY ATHLETE SHAPE</text>
+    <text x="640" y="182" ${D} font-size="76" font-weight="700" fill="${CARD.text}">${esc(d.archetype.name.toUpperCase())}</text>
+    <text x="640" y="226" font-size="21" fill="${CARD.text2}">${esc(d.overall_name)} <tspan font-weight="700" fill="${CARD.text}">${d.overall ?? "–"}</tspan> · ${esc(new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</text>
+    ${rows}
+    <g transform="translate(640 532)" font-size="16" fill="${CARD.text2}">${[
+      ["now", `<line x2="26" stroke="${c.accent}" stroke-width="3"/>`, true],
+      [`${d.weeks_back} weeks ago`, `<line x2="26" stroke="${c.then}" stroke-width="2" stroke-dasharray="5 4"/>`, d.axes.some((k) => isNum(d.then[k].score))],
+      ["my goal", `<line x2="26" stroke="${c.goal}" stroke-width="2"/>`, d.goal_shape && Object.keys(d.goal_shape).length],
+    ].filter((x) => x[2]).map(([t, m], i) => `<g transform="translate(${i * 170} 0)">${m}<text x="36" y="6">${esc(t)}</text></g>`).join("")}</g>`;
+}
+function downloadShareCard(d) { return downloadCard(shapeCardBody(d), "zmena-athlete-shape.png"); }
+
+function weekCardBody(r) {
+  const delta = (a, b, digits = 0) => {
+    if (!b) return "";
+    const up = a >= b;
+    return `<tspan fill="${up ? CARD.up : CARD.down}">${up ? "▲" : "▼"} ${fmt.n(Math.abs(a - b), digits)}</tspan><tspan fill="${CARD.text3}"> vs 4-wk avg</tspan>`;
+  };
+  const stat = (x, label, value, sub) => `<g transform="translate(${x} 300)">
+      <text font-size="17" font-weight="600" letter-spacing="2" fill="${CARD.text3}">${label}</text>
+      <text y="84" ${D} font-size="96" font-weight="700" fill="${CARD.text}">${value}</text>
+      <text y="120" font-size="18">${sub || ""}</text></g>`;
+  const wins = [...r.prs.map((p) => `${p.what} ${p.time_s ? fmt.dur(p.time_s) : fmt.n(p.kg, 1) + " kg"}`),
+    ...r.unlocked.map((u) => `${u.name} level ${u.level}`),
+    ...r.shape_changes.filter((c) => c.change > 0).map((c) => `${c.label} ${c.from} → ${c.to}`)].slice(0, 3);
+  // the verdict is the headline; long ones wrap onto a second line
+  const words = r.verdict.split(" "), l1 = [], l2 = [];
+  words.forEach((w) => ((l1.join(" ") + " " + w).length <= 62 && !l2.length ? l1 : l2).push(w));
+  const l2s = l2.join(" ");
+  return `<text x="64" y="96" font-size="18" font-weight="600" letter-spacing="3" fill="${CARD.accent}">MY WEEK · ${esc(fmt.dshort(r.week_start).toUpperCase())} – ${esc(fmt.dshort(r.week_end).toUpperCase())}</text>
+    <text x="64" y="160" ${D} font-size="50" font-weight="700" fill="${CARD.text}">${esc(l1.join(" "))}</text>
+    ${l2s ? `<text x="64" y="214" ${D} font-size="50" font-weight="700" fill="${CARD.text}">${esc(l2s.length > 62 ? l2s.slice(0, 60) + "…" : l2s)}</text>` : ""}
+    ${stat(64, "TRAINING DAYS", r.days, `<tspan fill="${CARD.text3}">${r.sessions} session${r.sessions === 1 ? "" : "s"}</tspan>`)}
+    ${stat(330, "HOURS", fmt.n(r.hours, 1), delta(r.hours, r.hours_avg, 1))}
+    ${stat(620, "TRAINING LOAD", fmt.n(r.load), delta(r.load, r.load_avg))}
+    <g transform="translate(910 300)"><text font-size="17" font-weight="600" letter-spacing="2" fill="${CARD.text3}">WINS</text>
+      ${wins.length ? wins.map((w, i) => `<text y="${44 + i * 36}" font-size="21" fill="${CARD.text}"><tspan fill="${CARD.up}">●</tspan> ${esc(w.length > 24 ? w.slice(0, 23) + "…" : w)}</text>`).join("")
+        : `<text y="44" font-size="21" fill="${CARD.text2}">Showing up counts.</text>`}</g>`;
+}
+function downloadWeekCard(r) { return downloadCard(weekCardBody(r), `zmena-week-${r.week_start}.png`); }
 
 route();

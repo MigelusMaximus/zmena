@@ -30,14 +30,31 @@ add effects, or put the mark on a busy photo.
 | Ink | `#15171a` | `#f1f2f4` |
 | Page | `#f4f5f7` | `#0d0e10` |
 | Surface | `#ffffff` | `#17181b` |
+| **Ink frame** (sidebar, Today and Plan heroes) | `#0f1318` | `#0f1318` sidebar, `#161b22` heroes |
+| Blue on ink (labels, icons on ink surfaces) | `#6fb0ff` | `#6fb0ff` |
+
+**The ink frame is the brand.** The sidebar and the two hero surfaces are ink in both themes, so Zmena looks
+like Zmena whatever the theme. Heroes get one soft blue glow from the top-right corner, and nothing else.
 
 The brand blue is the interface accent. **Inside charts, colour carries data only**: sports keep
 their fixed slots, and status colours (good / warning / critical) always come with a label.
 See the validated palette in `zmena/static/style.css`.
 
 ## Type
-The system sans (`system-ui`, Segoe UI on Windows) everywhere, including the wordmark (weight 750,
-tight tracking). No display or serif faces. Big numbers use proportional figures; table columns use tabular figures.
+Two faces, each with one job:
+
+- **Barlow Condensed** (600/700, SIL Open Font License, bundled in `zmena/static/fonts/`, never loaded from a CDN)
+  is the **scoreboard voice**: page titles, section headings (uppercase, +0.03em), today's session title, and every key number
+  (readiness, tiles, plan stats, shape scores). Numbers use tabular figures.
+- **The system sans** (`system-ui`, Segoe UI on Windows) is for **everything you read**: body copy, labels, tables, and
+  card titles. The wordmark stays in the system sans (weight 750, tight tracking).
+
+Don't set sentences in Barlow Condensed, and don't set headline numbers in the system sans.
+
+**Share cards** (1200×630, always the ink surface) follow the same rules, with one exception: the weekly card's verdict is
+a poster headline, so that one short sentence may be Barlow Condensed. The font is embedded in the image, because an SVG drawn
+as an image can't load web fonts. Every card carries the wordmark and "free and local · see what's changing", and public
+copies are made from the demo athlete only.
 
 ## Voice
 Zmena talks like a good coach who also read the research.

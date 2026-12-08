@@ -7,6 +7,7 @@ Usage:
     python -m zmena analyze            recompute derived metrics
     python -m zmena list [-n 20]       show recent activities
     python -m zmena serve [--port N]   open the dashboard
+    python -m zmena demo               try Zmena with a made-up athlete (no watch needed)
     python -m zmena devices            list what Windows shows under "This PC"
 """
 
@@ -115,6 +116,10 @@ def main(argv=None):
     sv = sub.add_parser("serve", help="run the dashboard")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--no-browser", action="store_true")
+    sv.add_argument("--demo", action="store_true", help="serve the demo athlete in data/demo")
+    dm = sub.add_parser("demo", help="generate a made-up athlete in data/demo and open it")
+    dm.add_argument("--port", type=int, default=8765)
+    dm.add_argument("--no-browser", action="store_true")
     sub.add_parser("devices", help="list devices under 'This PC'")
     args = p.parse_args(argv)
 
@@ -157,9 +162,19 @@ def main(argv=None):
     elif args.cmd == "list":
         cmd_list(_db(), args.n)
     elif args.cmd == "serve":
-        _db().close()
         from .web import serve
-        serve(args.port, open_browser=not args.no_browser)
+        if args.demo:
+            from .demo import DEMO_DIR
+            if not (DEMO_DIR / "zmena.db").exists():
+                sys.exit("No demo yet: run  python -m zmena demo")
+            serve(args.port, open_browser=not args.no_browser, data_dir=DEMO_DIR)
+        else:
+            _db().close()
+            serve(args.port, open_browser=not args.no_browser)
+    elif args.cmd == "demo":
+        from .demo import build
+        from .web import serve
+        serve(args.port, open_browser=not args.no_browser, data_dir=build())
     elif args.cmd == "devices":
         from .garmin_mtp import list_devices
         for name in list_devices():

@@ -1,7 +1,34 @@
-﻿# Zmena
+# Zmena
 
-**See what's changing.** A local-first, free training analytics app built on the raw FIT files from a Garmin watch.
-No cloud and no subscription: your data stays in `data/`.
+**The free coach for hybrid athletes, from your own Garmin.** Local, no account, no subscription.
+
+Zmena reads the raw FIT files from your watch and turns them into one answer each morning: what to do today, and why.
+
+- **A real plan.** A rolling 7-day week with your weights in kg and your paces. It never puts two hard days in a row and keeps heavy legs away from key runs. A lighter deload week comes when you've earned it.
+- **Your athlete shape.** Engine, speed, strength, volume, consistency and recovery, compared with real population norms.
+- **Honest progress.** Goals with forecasts, 13 skills to unlock, and a plan-vs-reality calendar that doesn't punish you for moving a session.
+- **Lifting counts.** Heart rate can't see strength training, so Zmena uses how hard the session felt (session RPE).
+
+Your data stays in `data/` on your computer.
+
+| Today | Your week | Athlete shape |
+|---|---|---|
+| [![Today: the session, why, and readiness](docs/img/today.png)](docs/img/today.png) | [![Plan: 7 days with real weights and paces](docs/img/plan.png)](docs/img/plan.png) | [![Athlete shape: six scores against a goal](docs/img/shape.png)](docs/img/shape.png) |
+
+<sub>All screenshots show the built-in demo athlete (`python -m zmena demo`), never a real person's data.</sub>
+
+**Share what's changing.** One click turns your shape or your week into a 1200×630 card. It's drawn in your browser and nothing is uploaded.
+
+<p><img src="docs/img/share-shape.png" width="49%" alt="Athlete shape share card"> <img src="docs/img/share-week.png" width="49%" alt="Weekly report share card"></p>
+
+## Try it without a watch
+
+```powershell
+python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\python -m zmena demo      # a made-up athlete, 20 weeks of training, opens the dashboard
+```
+
+The demo athlete lives in `data/demo/` and never mixes with your own data. Reopen it later with `serve --demo`.
 
 ## Use
 
@@ -49,6 +76,7 @@ The formulas and their sources are in [zmena/science.py](zmena/science.py):
 - athlete shape: six 0–100 scores (engine, speed, strength, volume, consistency, recovery) on real population norms
 - goals with forecasts, 13 levelled skills, and focus modes (hybrid, running, strength)
 - coach: a rolling 7-day plan with weights and paces from your own data, a weekly report, and calendar export
+- plan vs reality: synced activities are matched to the plan automatically (done, moved, swapped, missed), with weekly adherence
 
 ## Layout
 
@@ -57,3 +85,11 @@ The formulas and their sources are in [zmena/science.py](zmena/science.py):
 The database is derived entirely from the archived originals in `data/fit/`, so `rebuild` is always safe.
 
 Brand: see [BRAND.md](BRAND.md).
+
+## Tests
+
+```
+python -m unittest discover -s tests -v
+```
+
+The tests use temporary copies of your data and never touch `data/`. The latest audit is in [AUDIT.md](AUDIT.md), and the plans are in [ROADMAP.md](ROADMAP.md).

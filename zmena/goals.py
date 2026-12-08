@@ -1,4 +1,4 @@
-﻿"""Goals (targets you set) and skills (levelled benchmarks unlocked from your data).
+"""Goals (targets you set) and skills (levelled benchmarks unlocked from your data).
 
 Goals measure progress from where you were when you set them to the target, and, if a deadline is
 set, whether you are on pace. Skills are all-time achievements, so they never go down: they are the
@@ -193,16 +193,18 @@ def add_goal(conn, metric, target, deadline=None):
     start, _ = current(conn, metric)
     g = {"id": uuid.uuid4().hex[:10], "metric": metric, "target": target, "start": start,
          "created": date.today().isoformat(), "deadline": deadline or None}
-    s = user_settings.load()
-    s["goals"] = [x for x in s.get("goals", []) if x["metric"] != metric] + [g]  # one goal per metric
-    user_settings.save(s)
+    with user_settings.LOCK:
+        s = user_settings.load()
+        s["goals"] = [x for x in s.get("goals", []) if x["metric"] != metric] + [g]  # one goal per metric
+        user_settings.save(s)
     return g
 
 
 def remove_goal(goal_id):
-    s = user_settings.load()
-    s["goals"] = [g for g in s.get("goals", []) if g["id"] != goal_id]
-    user_settings.save(s)
+    with user_settings.LOCK:
+        s = user_settings.load()
+        s["goals"] = [g for g in s.get("goals", []) if g["id"] != goal_id]
+        user_settings.save(s)
 
 
 # ---------------------------------------------------------------- skills

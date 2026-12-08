@@ -5,6 +5,7 @@ import statistics
 import time
 
 from . import science as sci
+from . import settings as user_settings
 
 RUN_SPORTS = ("running",)
 STANDARD_DISTANCES = [400, 1000, 1609.34, 3000, 5000, 10000, 15000, 21097.5, 30000, 42195]
@@ -154,7 +155,17 @@ def _running_metrics(rows, t, dt, profile, threshold_speed):
     return out
 
 
-def analyze_activity(conn, aid, profile, threshold_speed):
+def session_rpe(a, rpe_map=None):
+    """How hard a session felt (CR-10) and where that number came from: the athlete, the watch, or the default."""
+    rpe_map = user_settings.load_rpe() if rpe_map is None else rpe_map
+    if a["file_hash"] in rpe_map:
+        return rpe_map[a["file_hash"]], "you"
+    if a["rpe"]:
+        return a["rpe"], "watch"
+    return sci.SRPE_DEFAULT, "default"
+
+
+def analyze_activity(conn, aid, profile, threshold_speed, rpe_map=None):
     a = conn.execute("SELECT * FROM activities WHERE id=?", (aid,)).fetchone()
     rows, t, dt = _streams(conn, aid)
     m = {}
@@ -184,6 +195,9 @@ def analyze_activity(conn, aid, profile, threshold_speed):
         m["work_sets"] = len(sets)
 
     m["load"] = m.get("hrtss") if m.get("hrtss") is not None else m.get("rtss", 0.0)
+    if a["sub_sport"] == "strength_training":  # heart rate can't see lifting: use session-RPE, keep HR if higher
+        minutes = (a["moving_s"] or a["elapsed_s"] or 0) / 60
+        m["load"] = max(m["load"] or 0.0, sci.srpe_load(minutes, session_rpe(a, rpe_map)[0]))
 
     cols = ["trimp", "edwards_trimp", "hrtss", "rtss", "load", "z1_s", "z2_s", "z3_s", "z4_s",
             "z5_s", "gap_speed", "ngp_speed", "intensity_factor", "efficiency_factor",
@@ -200,9 +214,10 @@ def analyze_all(conn: sqlite3.Connection, log=print):
     """Two passes: efforts first (to get current VDOT -> threshold pace), then rTSS/IF."""
     profile = athlete_profile(conn)
     ids = [r[0] for r in conn.execute("SELECT id FROM activities ORDER BY start_time_t")]
+    rpe_map = user_settings.load_rpe()
     with conn:
         for aid in ids:
-            analyze_activity(conn, aid, profile, None)
+            analyze_activity(conn, aid, profile, None, rpe_map)
     vd, _ = current_vdot(conn)
     threshold = (1000 / sci.daniels_paces(vd)["threshold"]) if vd else None
     if threshold:
@@ -210,7 +225,7 @@ def analyze_all(conn: sqlite3.Connection, log=print):
             "SELECT id FROM activities WHERE sport IN ('running')")]
         with conn:
             for aid in run_ids:
-                analyze_activity(conn, aid, profile, threshold)
+                analyze_activity(conn, aid, profile, threshold, rpe_map)
     log(f"Analyzed {len(ids)} activities  (HRmax {profile['hr_max']}, HRrest {profile['hr_rest']}, "
         f"LTHR {profile['lthr']}, VDOT {vd:.1f})" if vd else f"Analyzed {len(ids)} activities")
     return profile

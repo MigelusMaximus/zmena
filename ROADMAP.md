@@ -76,12 +76,59 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] Weekly report: days, hours and load vs 4-week average, shape changes, skills unlocked, PRs
 - [x] "Within reach" on Today: nearly unlocked skills and goal forecasts
 - [x] Fix: "Today/Yesterday" labels now use calendar days
-- [ ] Next: mark planned sessions done automatically by matching synced activities; swap/skip a session; A/B variation in repeated full-body days
+- [x] A/B variation in repeated full-body days
+
+### Sprint 4: "Close the loop" (done 2026-12-08)
+- [x] Plan memory (`data/plans.json`, survives rebuilds); today's session is frozen once shown, the rest of the week re-plans around it
+- [x] Automatic matching of synced activities: done, partly done (too short, or a hard session done easy), moved (±1 day), swapped (trained, but something else), missed, extra
+- [x] Plan vs reality: 4-week calendar, weekly adherence %, adherence in the weekly report, "you missed X" note in the plan
+- [x] Real-life controls: "Can't train this day" (re-plans around it), "Done without watch", weekdays you're usually unavailable
+- [x] Robustness: plan/settings files with a BOM load fine; an unreadable file is set aside, never overwritten
+- [ ] Next: adherence-aware progression (don't add a day if last week was < 60%), adherence trend on Profile, streak of planned weeks hit
 - [ ] **Push structured workouts to the watch** (write workout FIT files to `GARMIN/NewFiles`): no Garmin Connect needed
 - [ ] Goals (race date, target weight, lift targets) with progress tracking
 - [ ] Weekly report: what went well, what to change
 
+### Sprint 5: "Audit" (done 2026-12-08, full report in [AUDIT.md](AUDIT.md))
+- [x] First run: welcome page instead of a crash; every API endpoint works on an empty database
+- [x] Phone layout: bottom tab bar, no sideways scrolling; tap-to-open tooltips; visible keyboard focus
+- [x] One voice on Today: the plan drives the headline, readiness explains it
+- [x] Strength load from session-RPE (lifting was underestimated about 4× by heart rate)
+- [x] Starter mode for new or returning users; warm-up and rest lines in every lifting session; manual 1RM entry
+- [x] Automated tests (`tests/`, standard library only)
+- [ ] Next: RPE after each session, deload blocks, interference-aware scheduling, README pitch with demo-data screenshots, close DB connections per request
+
+### Sprint 6: "Train smarter" (done 2026-12-08, audit follow-up)
+- [x] Session RPE: a 1–10 rating on Today ("How hard was your last lift?") and on every strength activity; it sets that session's load at once. Order of trust: your rating, then the watch's, then a default of 7
+- [x] Deload weeks: after 5 build weeks (3+ training days each), or after 3 when fatigue shows (low readiness, low recovery, load spike, lifts rated 9+). Same weights and paces, ~40% less volume, for 7 days. "I feel fresh, skip it" restarts the count
+- [x] Interference-aware placement: no lower-body day in the 48 h before a threshold, interval or long run; no two key runs back to back
+- [x] Progression waits for adherence: no extra training day if you completed under 60% of last week's plan
+- [x] Demo athlete (`python -m zmena demo`): 20 weeks of synthetic runs, lifts, sleep, HRV and food, analysed by the real pipeline. For screenshots, the README and people without a Garmin
+- [x] Engineering: DB connections closed after every request (and safe across threads), 25 MB upload cap, one data-folder switch (`use_data_dir`) for demo and tests
+- [x] Tests: 35 (deload, interference, RPE round-trip, connection lifecycle, demo smoke test, parallel-write safety, demo wipe guard)
+- [x] Review pass: fixed a race that could wipe the plan history under parallel requests (atomic, locked JSON writes). See AUDIT.md §8
+- [ ] Next: README screenshots from the demo, a 3-step tour on first data, RPE for runs without heart rate, weekly-report share card
+
+### Sprint 7: "Design v2: performance instrument" (done 2026-12-08)
+- [x] Brand frame: ink sidebar in both themes, nav grouped into Coach / Data / Learn ("Profile" renamed "Shape")
+- [x] Type: Barlow Condensed (bundled, OFL) for titles, section headings and key numbers; system sans for reading
+- [x] Today: a scoreboard hero that leads with today's session and its steps, with readiness as a ring and its four components beside it. It replaces two separate cards
+- [x] Plan: the week's theme on the same ink surface; RPE prompt as one compact row
+- [x] Phones: 4 core tabs plus "More" (the data pages as a sheet) instead of a sideways-scrolling bar
+- [x] README screenshots, share-card refresh and motion: done in Sprint 8
+
+### Sprint 8: "Show it off" (done 2026-12-08)
+- [x] README: a Today / Plan / Shape strip and both share cards, all from the demo athlete (`docs/img/`)
+- [x] Share cards redrawn in the ink style with Barlow Condensed embedded, so they look the same in every browser. The shape card has a legend (now, weeks ago, goal)
+- [x] New weekly-report card on Plan → Last week: verdict, days, hours and load against your 4-week average, up to 3 wins. Drawn in the browser, nothing uploaded
+- [x] First-run tour: 3 steps on Today (session, readiness, Plan), shown once, closes on Esc, Skip or navigation, and stays above the phone tab bar
+- [x] Motion: the readiness ring fills, meters grow, pages rise in. All of it is off when the system asks for reduced motion
+- [x] Polish: "No data yet" instead of empty chart axes; a "How hard" tile on sessions without a training effect; friendly not-found, offline and error pages instead of raw API errors
+- [x] Fixed: Plan hero stats overlapped "Add to calendar" between 1151 and ~1300 px wide
+- [x] Demo athlete: cadence now follows pace (167–173 steps/min) instead of a flat 170
+
 ### Backlog
+- macOS watch sync
 - Auto-sync when the watch is plugged in (tray app)
 - Garmin Connect / Strava export import for full history
 - Body Battery decoding, sleep-need model, HRV trend with smallest worthwhile change
@@ -96,3 +143,12 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** Zmena is positioned for hybrid athletes; single-sport users get a focus mode instead of a different app. Hybrid weighting is equal across the six axes, because the hybrid goal is no weak link.
 - **2026-12-08** Skills are all-time achievements (they never go down); goals measure from where you started; the hexagon shows current state. Three time frames, three tools.
 - **2026-12-08** The coach is rule-based and explains every choice, not a black box: each rule maps to a cited principle, and each session says why it's there. ML can come later once we have outcome data.
+- **2026-12-08** Adherence gives partial credit (moved = full, swapped and partly done = half): punishing life happening makes people stop opening the app. The plan never asks you to make up missed sessions.
+- **2026-12-08** Share cards are drawn in the browser (SVG to PNG) with the display font embedded; nothing is uploaded. Public images (README, cards) only ever come from the demo athlete.
+- **2026-12-08** Lifting load uses session-RPE (Foster 2001) rather than heart rate alone, which misses most of the work of resistance training. The default is RPE 7 until per-session RPE logging exists; HR load wins when it is higher.
+- **2026-12-08** New or returning users (no sessions in 28 days) get a starter week: 3 sessions at 70 % volume, no intervals. Habit before intensity.
+- **2026-12-08** Today speaks with one voice: the plan decides, and readiness explains. Two cards that disagree make people trust neither.
+- **2026-12-08** Deloads are triggered by the athlete's own history, not the calendar: 5 build weeks, or 3 with fatigue signs. A light week the athlete takes on their own counts, so nobody gets a deload right after a holiday.
+- **2026-12-08** Interference is a placement cost, not a hard rule. The plan prefers 48 h between heavy legs and key runs, but a tight week can still fit everything.
+- **2026-12-08** The demo athlete goes through the real analysis pipeline, so demo screenshots never drift from what users see. Public material never uses real training data.
+- **2026-12-08** Design v2: the product had the look of a generic admin template. Zmena now owns an ink frame and a condensed "scoreboard" face for numbers, while body text stays in the system font for readability. Chart colours are unchanged (validated palette). The font is bundled because the app is local-first.

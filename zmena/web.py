@@ -1,10 +1,13 @@
 ﻿"""Local dashboard: a small JSON API plus a static single-page app."""
 
+import contextvars
 import threading
+import time
 import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException, UploadFile
+from fastapi import Body, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -12,17 +15,65 @@ from . import DATA_DIR, DB_PATH
 from . import science as sci
 from . import athlete, coach, goals, insights, nutrition, trends
 from . import settings as user_settings
-from .analytics import athlete_profile, current_vdot
+from .analytics import analyze_activity, athlete_profile, current_vdot, session_rpe
 from .db import connect
 from .fitutil import local_date
 
 STATIC = Path(__file__).parent / "static"
 NUTRITION_IMPORTS = DATA_DIR / "imports" / "nutrition"  # same folder `python -m zmena nutrition` uses
+MAX_UPLOAD = 25 * 1024 * 1024  # a year of MacroFactor data is well under 1 MB
 app = FastAPI(title="Zmena")
+_open = contextvars.ContextVar("open_connections", default=None)
 
 
 def db():
-    return connect(DB_PATH)
+    """A connection that is closed when the current request (or `connections()` block) ends."""
+    conn = connect(DB_PATH)
+    tracked = _open.get()
+    if tracked is not None:
+        tracked.append(conn)
+    return conn
+
+
+@contextmanager
+def connections():
+    opened = []
+    token = _open.set(opened)
+    try:
+        yield
+    finally:
+        for c in opened:
+            c.close()
+        try:
+            _open.reset(token)
+        except ValueError:  # exited from another context (e.g. a failed test setUp); the list is closed anyway
+            pass
+
+
+@app.middleware("http")
+async def close_connections(request: Request, call_next):
+    with connections():
+        return await call_next(request)
+
+
+def use_data_dir(folder: Path):
+    """Point the whole app at another data folder (the demo, or a test sandbox)."""
+    global DB_PATH, NUTRITION_IMPORTS
+    DB_PATH, NUTRITION_IMPORTS = folder / "zmena.db", folder / "imports" / "nutrition"
+    user_settings.PATH, user_settings.RPE_PATH = folder / "settings.json", folder / "rpe.json"
+    coach.PLANS_PATH = folder / "plans.json"
+
+
+def _rpe_prompt(conn):
+    """The most recent lift in the last 3 days that nobody has rated yet: worth one tap on Today."""
+    rated = user_settings.load_rpe()
+    for r in conn.execute("SELECT id, file_hash, rpe, start_time_t, COALESCE(moving_s, elapsed_s) d FROM activities "
+                          "WHERE sub_sport='strength_training' AND start_time_t >= ? ORDER BY start_time_t DESC",
+                          (time.time() - 3 * 86400,)):
+        if r["file_hash"] not in rated and not r["rpe"]:
+            return {"id": r["id"], "start_time_t": r["start_time_t"], "minutes": round((r["d"] or 0) / 60)}
+        return None  # only ever ask about the latest lift
+    return None
 
 
 @app.get("/api/overview")
@@ -44,6 +95,7 @@ def overview():
         "weekly": trends.weekly(conn),
         "vdot": vd, "vdot_source": vd_src,
         "recent": [dict(r) for r in recent],
+        "rpe_prompt": _rpe_prompt(conn),
     }
 
 
@@ -76,8 +128,10 @@ def activity(aid: int):
     streams = {c: [r[c] for r in sampled] for c in cols}
     track = [[r["lat"], r["lon"]] for r in _downsample(recs, 3000) if r["lat"] is not None]
     profile = athlete_profile(conn)
+    rpe, rpe_source = session_rpe(a)
     return {
         "activity": dict(a),
+        "rpe": rpe, "rpe_source": rpe_source,
         "metrics": dict(m) if m else {},
         "laps": [dict(r) for r in conn.execute("SELECT * FROM laps WHERE activity_id=? ORDER BY idx", (aid,))],
         "sets": [dict(r) for r in conn.execute("SELECT * FROM sets WHERE activity_id=? ORDER BY idx", (aid,))],
@@ -89,6 +143,27 @@ def activity(aid: int):
         "profile": profile,
         "date": local_date(a["start_time_t"]),
     }
+
+
+@app.post("/api/activity/{aid}/rpe")
+def activity_rpe(aid: int, body: dict = Body(...)):
+    """Rate how hard a session felt (1-10, or null to clear). The session's load is recomputed at once."""
+    conn = db()
+    a = conn.execute("SELECT id, file_hash, sport FROM activities WHERE id=?", (aid,)).fetchone()
+    if not a:
+        raise HTTPException(404)
+    try:
+        user_settings.set_rpe(a["file_hash"], body.get("rpe"))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+    vd, _ = current_vdot(conn)
+    threshold = (1000 / sci.daniels_paces(vd)["threshold"]) if vd and a["sport"] == "running" else None
+    with conn:
+        analyze_activity(conn, aid, athlete_profile(conn), threshold)
+    load = conn.execute("SELECT load FROM activity_metrics WHERE activity_id=?", (aid,)).fetchone()[0]
+    full = conn.execute("SELECT * FROM activities WHERE id=?", (aid,)).fetchone()
+    rpe, src = session_rpe(full)
+    return {"rpe": rpe, "rpe_source": src, "load": load}
 
 
 @app.get("/api/running")
@@ -123,8 +198,11 @@ async def import_nutrition_upload(file: UploadFile):
     if Path(name).suffix.lower() not in (".xlsx", ".xlsm", ".csv"):
         raise HTTPException(400, "Expected an .xlsx or .csv export")
     NUTRITION_IMPORTS.mkdir(parents=True, exist_ok=True)
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "That file is over 25 MB. Is it really a MacroFactor export?")
     dest = NUTRITION_IMPORTS / name
-    dest.write_bytes(await file.read())
+    dest.write_bytes(data)
     try:
         result = nutrition.import_nutrition(db(), dest)
     except Exception as exc:
@@ -149,6 +227,27 @@ def plan_api():
 def plan_ics():
     return Response(coach.plan_ics(coach.plan(db())), media_type="text/calendar",
                     headers={"Content-Disposition": 'attachment; filename="zmena-plan.ics"'})
+
+
+@app.get("/api/adherence")
+def adherence_api(days: int = 28):
+    return coach.adherence(db(), max(7, min(days, 120)))
+
+
+@app.post("/api/plan/day")
+def plan_day(body: dict = Body(...)):
+    try:
+        return coach.set_day(str(body.get("date")), str(body.get("action")))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/plan/deload/skip")
+def deload_skip():
+    try:
+        return coach.skip_deload()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.get("/api/report")
@@ -211,10 +310,12 @@ def index():
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
-def serve(port=8765, open_browser=True):
+def serve(port=8765, open_browser=True, data_dir=None):
     import uvicorn
+    if data_dir:
+        use_data_dir(Path(data_dir))
     url = f"http://127.0.0.1:{port}/"
-    print(f"Zmena dashboard: {url}  (Ctrl+C to stop)")
+    print(f"Zmena dashboard: {url}  (Ctrl+C to stop)" + (f"  [data: {data_dir}]" if data_dir else ""))
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
