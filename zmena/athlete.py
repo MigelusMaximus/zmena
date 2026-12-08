@@ -304,8 +304,34 @@ ADVICE = {
 }
 
 
-def focus(axes):
-    cand = {k: v["score"] for k, v in axes.items() if v["score"] is not None and v["confidence"] in ("high", "medium")}
+# How much each axis counts in the overall score, per focus mode. Hybrid = everything equally:
+# the point of a hybrid athlete is having no weak link.
+FOCUS_WEIGHTS = {
+    "hybrid": {k: 1 / 6 for k in AXES},
+    "running": {"engine": 0.25, "speed": 0.30, "strength": 0.05, "volume": 0.15, "consistency": 0.15, "recovery": 0.10},
+    "strength": {"engine": 0.05, "speed": 0.0, "strength": 0.45, "volume": 0.15, "consistency": 0.25, "recovery": 0.10},
+}
+FOCUS_NAMES = {"hybrid": "Hybrid score", "running": "Runner score", "strength": "Lifter score"}
+
+
+def overall(axes, mode="hybrid"):
+    w = FOCUS_WEIGHTS.get(mode, FOCUS_WEIGHTS["hybrid"])
+    known = {k: v["score"] for k, v in axes.items() if v["score"] is not None and w[k] > 0}
+    tw = sum(w[k] for k in known)
+    return round(sum(w[k] * s for k, s in known.items()) / tw) if tw else None
+
+
+def focus(axes, mode="hybrid", goal_shape=None):
+    """The one thing to work on: the biggest gap to the goal shape if one is set, else the weakest
+    well-measured axis that matters for this focus mode."""
+    w = FOCUS_WEIGHTS.get(mode, FOCUS_WEIGHTS["hybrid"])
+    ok = {k: v["score"] for k, v in axes.items() if v["score"] is not None
+          and v["confidence"] in ("high", "medium") and w[k] >= 0.1}
+    if goal_shape:
+        gaps = {k: goal_shape[k] - s for k, s in ok.items() if k in goal_shape and goal_shape[k] > s}
+        if gaps:
+            ok = {k: -g for k, g in gaps.items()}  # biggest gap first
+    cand = ok
     if not cand:
         return None
     k = min(cand, key=cand.get)
@@ -329,14 +355,17 @@ def athlete(conn, weeks_back=8, history_weeks=26):
             hist[k].append(s[k]["score"])
     changes = {k: (current[k]["score"] - then[k]["score"]) if current[k]["score"] is not None
                and then[k]["score"] is not None else None for k in AXES}
-    known = [v["score"] for v in current.values() if v["score"] is not None]
     age = _age(ctx, now)
+    s = user_settings.load()
+    mode, goal_shape = s.get("focus", "hybrid"), s.get("goal_shape") or None
     return {
         "axes": AXES, "labels": LABELS,
         "now": current, "then": then, "then_date": local_date(then_t), "weeks_back": weeks_back,
         "changes": changes,
-        "overall": round(statistics.mean(known)) if known else None,
-        "archetype": archetype(current), "focus": focus(current),
+        "mode": mode, "overall_name": FOCUS_NAMES[mode], "weights": FOCUS_WEIGHTS[mode],
+        "overall": overall(current, mode), "overall_then": overall(then, mode),
+        "goal_shape": goal_shape,
+        "archetype": archetype(current), "focus": focus(current, mode, goal_shape),
         "history": {"dates": [d.isoformat() for d in hist_dates], **hist},
         "context": {"male": ctx["male"], "weight_kg": ctx["weight_kg"], "birth_year": ctx["birth_year"],
                     "birth_year_source": ctx["birth_year_source"], "age": age,

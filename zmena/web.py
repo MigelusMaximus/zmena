@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import DATA_DIR, DB_PATH
 from . import science as sci
-from . import athlete, insights, nutrition, trends
+from . import athlete, goals, insights, nutrition, trends
 from . import settings as user_settings
 from .analytics import athlete_profile, current_vdot
 from .db import connect
@@ -138,6 +138,31 @@ async def import_nutrition_upload(file: UploadFile):
 @app.get("/api/athlete")
 def athlete_api():
     return athlete.athlete(db())
+
+
+@app.get("/api/settings")
+def settings_get():
+    s = user_settings.load()
+    return {"focus": s.get("focus"), "birth_year": s.get("birth_year"), "goal_shape": s.get("goal_shape")}
+
+
+@app.get("/api/goals")
+def goals_api():
+    return goals.overview(db())
+
+
+@app.post("/api/goals")
+def goals_add(body: dict = Body(...)):
+    try:
+        return goals.add_goal(db(), body.get("metric"), body.get("target"), body.get("deadline"))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/goals/{goal_id}")
+def goals_remove(goal_id: str):
+    goals.remove_goal(goal_id)
+    return {"ok": True}
 
 
 @app.post("/api/settings")

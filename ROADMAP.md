@@ -3,7 +3,8 @@
 *See what's changing.* Brand: [BRAND.md](BRAND.md).
 
 ## Vision
-**The training brain for people who already own a Garmin.** It reads everything the watch,
+**The training brain for hybrid athletes who want to be complete**: strong, fast, a big engine,
+consistent and recovered, with no weak link. It reads everything the Garmin watch,
 your nutrition app and your workout app record, and turns that into one honest answer each day:
 *what should I do today, and is it working?* Free, local-first, no subscription.
 
@@ -12,6 +13,8 @@ understands strength training, ignores nutrition, and never tells you what to do
 on depth (raw FIT decoding), the combined picture (training + recovery + nutrition) and plain-language coaching.
 
 ## Who it is for (v1 persona)
+**Primary: the hybrid athlete.** Single-sport athletes get the same app tailored by a focus mode (Running / Strength).
+
 A hybrid athlete who lifts 3–4×/week, runs, tracks food in MacroFactor and logs lifts in a workout
 app. They want to get stronger and fitter without overreaching, and they don't want to learn the term CTL.
 
@@ -49,6 +52,14 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] Birth-year setting (kept in `data/settings.json`, survives rebuilds); default decoded from the watch profile
 - [ ] Next: a compact shape card on Today; per-sport shapes (runner vs lifter); goal shape ("where I want to be") overlay
 
+### Sprint 1.6: "Complete athlete" (done 2026-12-08)
+- [x] Focus mode (Hybrid / Running / Strength): reweights the overall score (Hybrid, Runner or Lifter score), picks "focus next" from the axes that matter, reorders skills and the nav
+- [x] Goals: race times, lift 1RMs, VO₂max, training days/hours, body weight; progress from your starting point, pace vs deadline
+- [x] Goal suggestions generated from your next skill level
+- [x] Goal shape: target hexagon with presets (Complete / Runner / Lifter), shown on Profile; "focus next" targets the biggest gap
+- [x] Skills: 13 levelled benchmarks across hybrid, running, strength, engine, consistency and recovery, unlocked from watch data
+- [ ] Next: goal projection ("at this rate you reach it by…"), skill unlock notifications on Today, mobility and body-composition skills, more focus modes (cycling, swimming, team sport)
+
 ### Sprint 2: "Close the strength gap"
 - [ ] Workout-app import (MacroFactor Workouts / CSV): exercise names, sets, reps, load, RIR
 - [ ] Merge app sets with watch sessions by time, so watch HR plus app exercise names gives fully labelled lifts
@@ -74,3 +85,5 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** MacroFactor has no public API, so we import its in-app data export. The importer matches columns by name so format changes don't break it.
 - **2026-12-08** Renamed fitlog to Zmena (Slovak for *change*). Package `zmena`, command `python -m zmena`, database `data/zmena.db`.
 - **2026-12-08** Athlete shape scores are percentiles where real population norms exist (VO₂max and VDOT vs Cooper Institute tables by age and sex) and anchored scales elsewhere (strength standards, WHO activity guideline). Every axis shows its reference and confidence; no axis is invented when data is missing.
+- **2026-12-08** Zmena is positioned for hybrid athletes; single-sport users get a focus mode instead of a different app. Hybrid weighting is equal across the six axes, because the hybrid goal is no weak link.
+- **2026-12-08** Skills are all-time achievements (they never go down); goals measure from where you started; the hexagon shows current state. Three time frames, three tools.

@@ -1,4 +1,4 @@
-/* Zmena design system
+﻿/* Zmena design system
    Data colours: validated reference palette (dataviz skill), unchanged.
    Chrome: higher-contrast secondary text and larger type for readability. */
 :root {
@@ -266,3 +266,43 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .inline-form input { font: inherit; width: 110px; margin-left: 8px; padding: 6px 10px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
 @media (max-width: 1150px) { .axis-row { grid-template-columns: 120px 44px 1fr 64px; } .axis-row .sp { display: none; } }
+
+/* ---------- goals & skills */
+.focus-pick .fp { text-align: left; font: inherit; color: var(--text-primary); cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+  border: 2px solid transparent; }
+.focus-pick .fp b { font-size: 17px; }
+.focus-pick .fp span { color: var(--text-secondary); font-size: 13.5px; line-height: 1.45; }
+.focus-pick .fp:hover { border-color: var(--border); }
+.focus-pick .fp.on { border-color: var(--accent); background: var(--accent-soft); }
+.goal-rows { display: grid; }
+.goal-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.3fr) 190px; gap: 18px;
+  align-items: center; padding: 14px 0; border-top: 1px solid var(--border); }
+.goal-row:first-child { border-top: 0; padding-top: 0; }
+.goal-row .gv { font-variant-numeric: tabular-nums; }
+.goal-row .meter { height: 8px; border-radius: 4px; margin: 0 0 6px; }
+.goal-row .gs { display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
+.link-btn { font: inherit; font-size: 13px; background: none; border: 0; color: var(--text-secondary); cursor: pointer; text-decoration: underline; padding: 0; }
+.sugg { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0; }
+.sg { font: inherit; font-size: 13.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border: 0; border-radius: 8px;
+  padding: 7px 12px; cursor: pointer; text-align: left; }
+.sg span { display: block; font-weight: 400; font-size: 12px; color: var(--text-secondary); }
+.sg:hover { filter: brightness(1.1); }
+.goal-form select, .goal-form input { font: inherit; font-size: 14px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); margin: 0; width: auto; }
+.goal-form #gt { width: 120px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.sliders { display: grid; gap: 12px; margin-bottom: 16px; }
+.sliders label { display: grid; grid-template-columns: 1fr; gap: 2px; }
+.sliders label > span:first-child { display: flex; justify-content: space-between; font-size: 14px; }
+.sliders input[type=range] { width: 100%; accent-color: var(--series-7); }
+.area-h { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 18px 0 10px; }
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+.skill { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); cursor: default; }
+.skill .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.skill .lv { font-size: 13.5px; margin: 4px 0 10px; color: var(--text-primary); }
+.skill .meter { height: 6px; margin: 0 0 6px; }
+.skill.locked .top b, .skill.locked .lv { color: var(--text-secondary); }
+.pips { display: inline-flex; gap: 3px; }
+.pips i { width: 14px; height: 6px; border-radius: 3px; background: var(--surface-3); }
+.pips i.on { background: var(--accent); }
+@media (max-width: 1150px) { .goal-row { grid-template-columns: 1fr 1fr; } }

@@ -262,7 +262,7 @@ const V = {
 
 // ================================================================== router & theme
 const routes = { "": renderToday, today: renderToday, activities: renderActivities, activity: renderActivity,
-  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile };
+  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals };
 async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
   document.querySelectorAll("nav a").forEach((a) =>
@@ -826,6 +826,8 @@ function radarSVG(d, c, { size = 460, labels = true, hover = true, compare = tru
     });
     s += `<path d="${path}" fill="none" stroke="${c.then}" stroke-width="1.75" stroke-dasharray="5 4" stroke-linecap="round"/>`;
   }
+  if (d.goal_shape && Object.keys(d.goal_shape).length) // the target shape: thin solid outline, no fill
+    s += `<polygon points="${poly(d.axes.map((k) => d.goal_shape[k] ?? 0))}" fill="none" stroke="${c.goal}" stroke-width="1.75" stroke-linejoin="round"/>`;
   s += `<polygon points="${poly(now)}" fill="${alpha(c.accent, 0.2)}" stroke="${c.accent}" stroke-width="2.25" stroke-linejoin="round"/>`;
   for (const ring of [20, 40, 60, 80]) { // ring values sit on a surface-coloured halo so lines never cut them
     const [x, y] = pt(0, ring);
@@ -852,7 +854,7 @@ function radarSVG(d, c, { size = 460, labels = true, hover = true, compare = tru
   return s + "</svg>";
 }
 const radarColors = () => ({ grid: css("--grid"), text: css("--text-primary"), text2: css("--text-secondary"), text3: css("--text-tertiary"),
-  accent: css("--accent"), then: css("--text-tertiary"), surface: css("--surface-1") });
+  accent: css("--accent"), then: css("--text-tertiary"), surface: css("--surface-1"), goal: css("--series-7") });
 
 function sparkSVG(vals, color, w = 132, h = 34) { // single series, gaps stay gaps
   const pts = vals.map((v, i) => [i * (w - 4) / Math.max(1, vals.length - 1) + 2, isNum(v) ? h - 3 - (v / 100) * (h - 6) : null]);
@@ -894,12 +896,17 @@ async function renderProfile(app) {
     ${head("Your athlete shape", "Six scores from 0 to 100 that show what kind of athlete you are, and how that is changing")}
     <div class="grid g-2-1">
       ${card("", "", `<div class="radar-wrap">${radarSVG(d, c)}</div>` +
-        legend([[c.accent, "Now"], [c.then, `${d.weeks_back} weeks ago (${fmt.dshort(d.then_date)}), dashed`]]))}
+        legend([[c.accent, "Now"], [c.then, `${d.weeks_back} weeks ago (${fmt.dshort(d.then_date)}), dashed`],
+          ...(d.goal_shape ? [[c.goal, "Goal shape"]] : [])]) +
+        (d.goal_shape ? "" : `<p class="muted" style="margin:4px 0 0;font-size:13.5px">Set a goal shape on the <a href="#/goals">Goals</a> page to see where you want to be.</p>`))}
       <div class="card arche">
         <div class="label">Your type</div>
         <div class="name">${esc(d.archetype.name)}</div>
         <p>${esc(d.archetype.line)}</p>
-        <div class="overall"><span class="big">${d.overall ?? "–"}</span><span class="muted">average of the six scores</span></div>
+        <div class="overall"><span class="big">${d.overall ?? "–"}</span><span class="muted" data-tip="${esc(
+          d.mode === "hybrid" ? "All six scores count equally: a hybrid athlete has no weak link." :
+          "Weighted for your focus: " + d.axes.filter((k) => d.weights[k] > 0).map((k) => `${d.labels[k]} ${Math.round(d.weights[k] * 100)}%`).join(", "))}">${esc(d.overall_name)}${
+          isNum(d.overall_then) && d.overall_then !== d.overall ? ` · ${fmt.signed(d.overall - d.overall_then)} in ${d.weeks_back} weeks` : ""}</span></div>
         ${d.focus ? `<div class="focus"><div class="label">Focus next: ${esc(d.focus.label)}</div><p>${esc(d.focus.text)}</p></div>` : ""}
         <div class="label" style="margin-top:18px">Biggest change in ${d.weeks_back} weeks</div>
         <p>${moverText}</p>
@@ -926,8 +933,133 @@ async function renderProfile(app) {
   $("#share-btn").addEventListener("click", () => downloadShareCard(d));
 }
 
+// ================================================================== Goals & skills
+const FOCUS = {
+  hybrid: ["Hybrid", "Strong, fast and fit at once. All six scores count equally; your weakest link gets the attention."],
+  running: ["Running", "Engine and speed come first. Strength still shows, but it barely moves your score."],
+  strength: ["Strength", "Lifts and consistency come first. Running speed doesn't count against you."],
+};
+const unitFmt = (v, u) => {
+  if (!isNum(v)) return "–";
+  return ({ time: () => fmt.dur(v), kg: () => `${fmt.n(v, v % 1 ? 1 : 0)} kg`, x: () => `${fmt.n(v, 2)}× BW`, km: () => `${fmt.n(v, 1)} km`,
+    vo2: () => fmt.n(v, 0), days: () => `${fmt.n(v, 1)} days/wk`, h: () => `${fmt.n(v, 1)} h/wk`, reps: () => `${fmt.n(v)} reps`,
+    weeks: () => `${fmt.n(v)} weeks`, count: () => fmt.n(v), level: () => fmt.n(v) })[u]();
+};
+const parseTarget = (s, unit) => { // "24:30" or "1:45:00" for times, plain numbers otherwise
+  s = String(s).trim();
+  if (unit !== "time") return Number(s.replace(",", "."));
+  const p = s.split(":").map(Number);
+  return p.some(isNaN) ? NaN : p.reduce((a, x) => a * 60 + x, 0);
+};
+const PACE = { on_track: ["good", "On track"], behind: ["warning", "Behind pace"], overdue: ["critical", "Past deadline"] };
+const AREA_NAMES = { hybrid: "Hybrid", running: "Running", strength: "Strength", engine: "Engine", consistency: "Consistency", recovery: "Recovery", volume: "Volume", body: "Body" };
+const post = (url, body, method = "POST") => fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+async function renderGoals(app) {
+  const [g, a] = await Promise.all([api("/api/goals"), api("/api/athlete")]);
+  const c = radarColors();
+  const shape = { ...(g.goal_shape || {}) };
+  a.axes.forEach((k) => { if (!isNum(shape[k])) shape[k] = Math.max(70, a.now[k].score ?? 0); });
+  const PRESETS = {
+    "Complete (80 everywhere)": { engine: 80, speed: 80, strength: 80, volume: 80, consistency: 80, recovery: 80 },
+    Runner: { engine: 85, speed: 85, strength: 45, volume: 75, consistency: 80, recovery: 75 },
+    Lifter: { engine: 55, speed: 40, strength: 85, volume: 70, consistency: 85, recovery: 75 },
+  };
+
+  const goalRow = (x) => {
+    const pace = x.done ? ["good", "Done"] : x.pace ? PACE[x.pace.status] : null;
+    return `<div class="goal-row">
+      <div><b>${esc(x.label)}</b><div class="muted small">${esc(AREA_NAMES[x.area] || x.area)} · since ${fmt.dshort(x.created)}${x.deadline ? ` · by ${fmt.dshort(x.deadline)}` : ""}</div></div>
+      <div class="gv"><span data-tip="${esc(x.source)}">${unitFmt(x.current, x.unit)}</span> <span class="muted">→</span> <b>${unitFmt(x.target, x.unit)}</b>
+        <div class="muted small">started at ${unitFmt(x.start, x.unit)}</div></div>
+      <div><div class="meter"><span style="width:${(x.progress ?? 0) * 100}%"></span></div>
+        <div class="muted small">${isNum(x.progress) ? Math.round(x.progress * 100) + "% of the way" : "no data yet"}${
+          x.pace && !x.done ? ` · ${x.pace.days_left >= 0 ? x.pace.days_left + " days left" : "deadline passed"}` : ""}</div></div>
+      <div class="gs">${pace ? chip(pace[0], pace[1]) : ""}<button class="link-btn" data-del="${x.id}" type="button" aria-label="Remove goal">Remove</button></div>
+    </div>`;
+  };
+  const skillCard = (s) => `<div class="skill ${s.level ? "" : "locked"}" data-tip="${esc(s.desc + (s.levels_text ? " Levels: " + s.levels_text.join(" · ") : s.thresholds ? " Levels: " + s.thresholds.map((t) => unitFmt(t, s.unit)).join(" · ") : ""))}">
+      <div class="top"><b>${esc(s.name)}</b><span class="pips">${[1, 2, 3, 4].map((i) => `<i class="${i <= s.level ? "on" : ""}"></i>`).join("")}</span></div>
+      <div class="lv">${esc(g.level_names[s.level])}${s.value != null ? ` · ${unitFmt(s.value, s.unit)}` : ""}</div>
+      ${s.id === "hybrid" ? `<div class="muted small">${esc(s.next_text)}</div>` :
+        s.next != null ? `<div class="meter"><span style="width:${s.progress * 100}%"></span></div><div class="muted small">Next: ${unitFmt(s.next, s.unit)}</div>`
+        : `<div class="muted small">Maxed out</div>`}
+    </div>`;
+  const areas = [...new Set(g.skills.map((s) => s.area))];
+  const options = Object.entries(g.metrics).map(([k, m]) => `<option value="${k}">${esc(m.label)}</option>`).join("");
+
+  app.innerHTML = `
+    ${head("Goals & skills", "Pick your focus, set targets, and level up across everything a complete athlete needs")}
+    ${section("Your focus", "changes your score, your recommendations and the order of the app")}
+    <div class="grid g3 focus-pick">${Object.entries(FOCUS).map(([k, [n, t]]) => `<button type="button" class="card fp ${g.focus === k ? "on" : ""}" data-focus="${k}">
+      <b>${n}</b><span>${esc(t)}</span></button>`).join("")}</div>
+
+    ${section("Goals", g.goals.length ? `${g.goals.filter((x) => x.done).length} of ${g.goals.length} reached` : "")}
+    ${card("", "", (g.goals.length ? `<div class="goal-rows">${g.goals.map(goalRow).join("")}</div>` : `<p class="muted" style="margin-top:0">No goals yet. Start with a suggestion or add your own.</p>`) +
+      (g.suggestions.length ? `<div class="sugg"><span class="muted small">Suggested from your skills:</span>${g.suggestions.map((s, i) =>
+        `<button type="button" class="sg" data-sug="${i}">+ ${esc(s.label.replace(" (est. 1RM)", ""))} ${s.unit === "time" ? "under" : "to"} ${unitFmt(s.target, s.unit)}<span>${esc(s.why)}</span></button>`).join("")}</div>` : "") +
+      `<form id="goal-form" class="inline-form goal-form"><select id="gm">${options}</select>
+        <input id="gt" placeholder="target" required><input id="gd" type="date" title="Deadline (optional)">
+        <button class="btn" type="submit">Add goal</button><span id="g-msg" class="muted small"></span></form>`)}
+
+    ${section("Goal shape", "where you want your hexagon to be")}
+    <div class="grid g-2-1">
+      ${card("", "", `<div class="radar-wrap" id="goal-radar"></div>` + legend([[c.accent, "Now"], [c.goal, "Goal shape"]]))}
+      ${card("", "", `<div class="presets">${Object.keys(PRESETS).map((p) => `<button type="button" class="sg" data-preset="${esc(p)}">${esc(p)}</button>`).join("")}</div>
+        <div class="sliders">${a.axes.map((k) => `<label><span>${a.labels[k]}<b id="sv-${k}">${shape[k]}</b></span>
+          <input type="range" min="0" max="100" step="5" value="${shape[k]}" data-axis="${k}"><span class="muted small">now ${a.now[k].score ?? "–"}</span></label>`).join("")}</div>
+        <button class="btn" id="shape-save" type="button">Save goal shape</button> <span id="s-msg" class="muted small"></span>`)}
+    </div>
+
+    ${section("Skills", "unlocked automatically from your watch data; hover a skill for its levels")}
+    ${areas.map((ar) => `<h3 class="area-h">${AREA_NAMES[ar]}</h3><div class="skills">${g.skills.filter((s) => s.area === ar).map(skillCard).join("")}</div>`).join("")}`;
+
+  const drawGoal = () => { $("#goal-radar").innerHTML = radarSVG({ ...a, goal_shape: shape }, c, { compare: false }); };
+  drawGoal();
+  app.querySelectorAll("input[type=range]").forEach((el) => el.addEventListener("input", () => {
+    shape[el.dataset.axis] = Number(el.value); $(`#sv-${el.dataset.axis}`).textContent = el.value; drawGoal();
+  }));
+  app.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+    Object.assign(shape, PRESETS[b.dataset.preset]);
+    app.querySelectorAll("input[type=range]").forEach((el) => { el.value = shape[el.dataset.axis]; $(`#sv-${el.dataset.axis}`).textContent = el.value; });
+    drawGoal();
+  }));
+  $("#shape-save").addEventListener("click", async () => {
+    const r = await post("/api/settings", { goal_shape: shape });
+    $("#s-msg").textContent = r.ok ? "Saved. It now shows on your Profile." : "Could not save.";
+  });
+  app.querySelectorAll("[data-focus]").forEach((b) => b.addEventListener("click", async () => {
+    await post("/api/settings", { focus: b.dataset.focus }); await applyFocus(); route();
+  }));
+  app.querySelectorAll("[data-sug]").forEach((b) => b.addEventListener("click", async () => {
+    const s = g.suggestions[b.dataset.sug];
+    await post("/api/goals", { metric: s.metric, target: s.target }); route();
+  }));
+  app.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    await post(`/api/goals/${b.dataset.del}`, null, "DELETE"); route();
+  }));
+  const setPlaceholder = () => { $("#gt").placeholder = g.metrics[$("#gm").value].unit === "time" ? "e.g. 24:30" : "target"; };
+  $("#gm").addEventListener("change", setPlaceholder); setPlaceholder();
+  $("#goal-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const m = $("#gm").value, target = parseTarget($("#gt").value, g.metrics[m].unit);
+    if (!isNum(target) || target <= 0) { $("#g-msg").textContent = g.metrics[m].unit === "time" ? "Use mm:ss or h:mm:ss." : "Enter a number."; return; }
+    const r = await post("/api/goals", { metric: m, target, deadline: $("#gd").value || null });
+    if (r.ok) route(); else $("#g-msg").textContent = (await r.json()).detail || "Could not add goal.";
+  });
+}
+
+// focus mode reorders the nav: your main sport first
+async function applyFocus() {
+  let focus = "hybrid";
+  try { focus = (await api("/api/settings")).focus || "hybrid"; } catch (e) { /* keep default */ }
+  const nav = $("nav"), run = $('nav a[data-route="running"]'), str = $('nav a[data-route="strength"]');
+  if (focus === "strength") nav.insertBefore(str, run); else nav.insertBefore(run, str);
+}
+applyFocus();
+
 function downloadShareCard(d) { // 1200×630 PNG, always light so it reads anywhere
-  const c = { grid: "#e4e6ea", text: "#15171a", text2: "#545a64", text3: "#7a808a", accent: "#257de0", then: "#9aa0a8", surface: "#ffffff" };
+  const c = { grid: "#e4e6ea", text: "#15171a", text2: "#545a64", text3: "#7a808a", accent: "#257de0", then: "#9aa0a8", surface: "#ffffff", goal: "#6a4ce2" };
   const W = 1200, H = 630;
   const lines = d.axes.map((k, i) => `<text x="700" y="${292 + i * 44}" font-size="22" fill="${c.text2}">${esc(d.labels[k])}</text>
     <text x="1100" y="${292 + i * 44}" font-size="22" font-weight="700" text-anchor="end" fill="${c.text}">${d.now[k].score ?? "–"}</text>`).join("");
@@ -937,7 +1069,7 @@ function downloadShareCard(d) { // 1200×630 PNG, always light so it reads anywh
     ${radar}
     <text x="700" y="120" font-size="20" fill="${c.text3}" letter-spacing="1">MY ATHLETE SHAPE</text>
     <text x="700" y="180" font-size="54" font-weight="750" fill="${c.text}" letter-spacing="-1">${esc(d.archetype.name)}</text>
-    <text x="700" y="226" font-size="22" fill="${c.text2}">Average ${d.overall ?? "–"} · ${esc(new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</text>
+    <text x="700" y="226" font-size="22" fill="${c.text2}">${esc(d.overall_name)} ${d.overall ?? "–"} · ${esc(new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</text>
     ${lines}
     <g transform="translate(700 560)"><rect width="30" height="30" rx="9" fill="${c.accent}"/>
       <path d="M8.9 9.8H20.6L9.4 20.1h6.7L21.7 14.3" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21.7" cy="14.3" r="2.3" fill="#fff"/>
