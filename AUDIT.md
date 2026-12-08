@@ -170,6 +170,23 @@ Verification:
 - screenshots of 12 pages in 5 server, theme and viewport setups, with no JavaScript errors;
 - all 64 library links verified online.
 
+## 11. Sprint 10 review (Design v3)
+
+| # | Sev | Finding | Evidence | Status |
+|---|---|---|---|---|
+| D1 | 🟠 | Outside the Library the app still looked like an admin template: bullet walls on Plan, a 108-row table on Activities, a 28-row text list on Guide | Founder feedback; full-page screenshots of every page | **Redesigned** (see ROADMAP, Sprint 10) |
+| D2 | 🟡 | Activities had an "Effect" column that was empty for almost every session | Demo and real screenshots | **Removed** |
+| D3 | 🟡 | Recovery showed up to six "No data yet" boxes, and "Sleep stages: No data" above a full set of sleep scores | Demo screenshot | **Fixed.** Only cards with data are drawn; one note lists the rest |
+| D5 | 🔴 | Progress check finale broke the archetype mid-word ("AEROBIC ENGIN / E"). Each letter is its own animated inline box, so the browser could wrap between any two letters | Founder screenshot at 1704 px | **Fixed.** Letters are grouped per word and a line only breaks between words; the name is balanced over two lines when needed, and a faint outline of your current shape sits behind it. Regression test: all 9 archetype names at 320, 390, 768, 1280 and 1704 px, on demo and real data |
+| D4 | 🟡 | Activity rows on Today were clickable `div`s, which can't be reached with the keyboard | Code review | **Fixed.** They are links now, as on Activities |
+
+Verification:
+- 52 unit tests;
+- HTTP smoke test plus 60 parallel requests on the real, empty and demo servers, with 0 failures;
+- 39 new Design v3 browser checks on demo and real data at desktop width and on the empty and demo servers on a phone. They cover one hero per page, week grouping and filters, links, lift parsing, the glossary covering every term, and no empty Recovery boxes;
+- the Library, chart-tool and progress-check suites rerun with 0 failures;
+- screenshots of 11 pages in 6 server, theme and viewport setups, with no JavaScript errors and no horizontal overflow.
+
 ---
 
 ## How we verified

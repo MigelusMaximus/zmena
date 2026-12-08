@@ -116,6 +116,25 @@ const sportName = (r) => {
 };
 const seriesColor = (slot) => css(`--series-${slot}`);
 const sportColor = (r) => seriesColor(sportGroup(sportKey(r)).slot);
+// A sport always shows as colour + glyph together: identity is never colour alone.
+const GLYPH = {
+  running: `<circle cx="14.6" cy="4.4" r="1.9"/><path d="M8 21l3.2-6.1 3.3 2.6V22M6 11.2l3.6-3.4 3.6.9 2.4 3.4h3.4M11.2 14.9l1.7-6.2"/>`,
+  strength_training: `<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>`,
+  breathing: `<path d="M3 8.5h10.5a2.8 2.8 0 1 0-2.8-2.8M3 15.5h14a2.8 2.8 0 1 1-2.8 2.8M3 12h7"/>`,
+  yoga: `<circle cx="12" cy="4.6" r="1.9"/><path d="M4 19c3.2 0 5.4-1.2 8-4 2.6 2.8 4.8 4 8 4M12 8.5v6.5M6.5 11.5l5.5 2 5.5-2"/>`,
+  other: `<path d="M3 12h4l2.2-5.5 4.6 11 2.2-5.5H21"/>`,
+  rest: `<path d="M19.5 14.6A7.8 7.8 0 1 1 9.4 4.5a6.2 6.2 0 0 0 10.1 10.1z"/>`,
+  done: `<path d="M5 12.5l4.5 4.5L19 7.5"/>`,
+  unavailable: `<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>`,
+};
+const KIND_SPORT = { lower: "strength_training", upper: "strength_training", full: "strength_training", full_b: "strength_training",
+  threshold: "running", intervals: "running", easy: "running", long: "running", zone2: "running" };
+const glyph = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPH[k] || GLYPH.other}</svg>`;
+function sportBadge(key, label = "") { // key: a sport key or a plan kind
+  const sk = KIND_SPORT[key] || key, g = SPORT_GROUPS.find((x) => x.key === sk);
+  const off = ["rest", "done", "unavailable"].includes(sk);
+  return `<span class="sbadge${off ? " off" : ""}" style="${g ? `--sc:var(--series-${g.slot})` : ""}"${label ? ` title="${esc(label)}"` : ""}>${glyph(GLYPH[sk] ? sk : "other")}</span>`;
+}
 const zoneColors = () => [1, 2, 3, 4, 5].map((i) => css(`--seq-${i}`));
 const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
 
@@ -389,8 +408,34 @@ const card = (title, sub, body, cls = "") =>
   `<div class="card ${cls}">${title ? `<h2>${title}</h2>` : ""}${sub ? `<p class="card-sub">${sub}</p>` : ""}${body}</div>`;
 const section = (title, hint = "") => `<div class="section"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
 const canvas = (id, size = "") => `<div class="chart-box ${size}"><canvas id="${id}"></canvas></div>`;
-const tile = (label, value, note = "") =>
-  `<div class="card tile"><div class="label">${label}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
+const tile = (label, value, note = "", spark = "") =>
+  `<div class="card tile"><div class="label">${label}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}${spark ? `<div class="tspark">${spark}</div>` : ""}</div>`;
+// Auto-scaled sparkline for a tile: a trend glance, not a chart (no axes; the full chart sits below it)
+function trendSpark(vals, color, { zero = false, label = "" } = {}) {
+  const v = vals.map((x) => (isNum(x) ? x : null)), known = v.filter(isNum);
+  if (known.length < 2) return "";
+  const w = 200, h = 36;
+  let lo = Math.min(...known), hi = Math.max(...known);
+  if (zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  const y = (x) => (h - 3 - ((x - lo) / (hi - lo)) * (h - 6)).toFixed(1), X = (i) => ((i / (v.length - 1)) * (w - 4) + 2).toFixed(1);
+  let d = "", pen = false;
+  v.forEach((x, i) => { if (x == null) { pen = false; return; } d += `${pen ? "L" : "M"}${X(i)},${y(x)}`; pen = true; });
+  const li = v.length - 1 - [...v].reverse().findIndex(isNum);
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">` +
+    (zero ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>` : "") +
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` +
+    `<circle cx="${X(li)}" cy="${y(v[li])}" r="3" fill="${color}"/></svg>`;
+}
+// One hero per page, the Library's pattern: what this page is, its few headline numbers, one action.
+// stats: [value, label, note?]; topic tints the glow and draws the topic's line art.
+function phero({ eyebrow = "", title, text = "", stats = [], topic = "", side = "", cls = "" }) {
+  return `<section class="phero${topic ? " t-" + topic : ""} ${cls}">
+    ${topic && TOPIC_ART[topic] ? `<div class="ph-art" aria-hidden="true">${TOPIC_ART[topic]}</div>` : ""}
+    <div class="ph-main">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1 class="ph-title">${title}</h1>${text ? `<p class="ph-text">${text}</p>` : ""}
+      ${stats.length ? `<div class="ph-stats">${stats.map(([v, l, note]) => `<div class="ph-s"><b>${v}</b><span>${l}</span>${note ? `<em>${note}</em>` : ""}</div>`).join("")}</div>` : ""}</div>
+    ${side ? `<div class="ph-side">${side}</div>` : ""}</section>`;
+}
 const chip = (level, text) => `<span class="chip lv-${level}">${esc(text)}</span>`;
 function table(headers, rows, { numCols = [], onclick } = {}) {
   const th = headers.map((h, i) => `<th class="${numCols.includes(i) ? "num" : ""}">${h}</th>`).join("");
@@ -404,6 +449,8 @@ const insightList = (items, limit = 6) => items.length
   ? `<div class="insights">${items.slice(0, limit).map((i) => `<div class="insight"><div class="ic ${i.level}">${ICON[i.level]}</div>
       <div><div class="t">${esc(i.title)}<span class="area">${esc(i.area)}</span></div><div class="b">${esc(i.body)}</div></div></div>`).join("")}</div>`
   : `<div class="muted">Nothing stands out — keep doing what you're doing.</div>`;
+// A page's own insights; nothing when there are none (no "nothing stands out" box on every page)
+const insightCard = (all, area) => { const xs = all.filter((x) => x.area === area); return xs.length ? card("", "", insightList(xs, 4), "ins-card") : ""; };
 function segmented(parts) { // tall segmented bar: one whole split into parts
   const total = sum(parts.map((p) => p.value));
   if (!total) return `<div class="muted">No data</div>`;
@@ -487,11 +534,12 @@ const head = (title, sub) => `<div class="page-head"><h1>${title}</h1>${sub ? `<
 
 // ================================================================== Today
 function activityRows(list) {
-  return `<div class="alist">${list.map((a) => `<div class="arow" onclick="${go(a.id)}">
-    <span class="dot" style="background:${sportColor(a)}"></span>
+  if (!list.length) return `<p class="muted" style="margin:0">No activities yet.</p>`;
+  return `<div class="alist">${list.map((a) => `<a class="arow" href="#/activity/${a.id}">
+    ${sportBadge(sportKey(a))}
     <div><div class="name">${esc(sportName(a))}</div><div class="when">${fmt.rel(a.start_time_t)}</div></div>
     <div class="stat"><div>${a.distance_m > 100 ? fmt.km(a.distance_m) : fmt.hmin(a.moving_s)}</div>
-      <div class="s2">${a.distance_m > 100 ? fmt.hmin(a.moving_s) + " · " : ""}load ${fmt.n(a.load)}</div></div></div>`).join("")}</div>`;
+      <div class="s2">${a.distance_m > 100 ? fmt.hmin(a.moving_s) + " · " : ""}load ${fmt.n(a.load)}</div></div></a>`).join("")}</div>`;
 }
 
 // One voice on Today: the headline comes from the plan; readiness explains it, never contradicts it.
@@ -532,7 +580,7 @@ function todayHero(plan, r, adh, rv) {
   return `<section class="today-hero">
     <div class="th-main">
       <div class="eyebrow">Today's session${t.deload ? " · deload week" : ""}</div>
-      <h2 class="th-title"><span class="ki" aria-hidden="true">${KIND_ICON[t.kind] || "●"}</span>${esc(t.title)}</h2>
+      <h2 class="th-title">${sportBadge(t.kind)}${esc(t.title)}</h2>
       ${st || meta ? `<div class="th-meta">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span> <span>${esc(adh.note)}</span>` : esc(meta)}</div>` : ""}
       <p class="th-advice">${esc(todayHeadline(plan, r, adh))}</p>
       ${t.steps.length && !st ? `<ul class="th-steps">${t.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
@@ -627,10 +675,11 @@ async function renderToday(app) {
 
     ${section("Training status")}
     <div class="grid g4">
-      ${tile(term("fitness"), fmt.n(L.ctl[i]), isNum(ctlChange) ? `<span class="${ctlChange >= 0 ? "delta-up" : "delta-down"}">${ctlChange >= 0 ? "▲" : "▼"} ${fmt.n(Math.abs(ctlChange))}%</span> vs 4 weeks ago` : "")}
-      ${tile(term("fatigue"), fmt.n(L.atl[i]), "last ~7 days")}
-      ${tile(term("form"), fmt.signed(L.tsb[i]), fv ? chip(fv[0], fv[1]) : "")}
-      ${tile(term("acwr"), fmt.n(L.acwr[i], 2) + "<small>×</small>", av ? chip(av[0], av[1]) : "")}
+      ${tile(term("fitness"), fmt.n(L.ctl[i]), isNum(ctlChange) ? `<span class="${ctlChange >= 0 ? "delta-up" : "delta-down"}">${ctlChange >= 0 ? "▲" : "▼"} ${fmt.n(Math.abs(ctlChange))}%</span> vs 4 weeks ago` : "",
+        trendSpark(L.ctl.slice(-42), seriesColor(1), { label: "Fitness, last 6 weeks" }))}
+      ${tile(term("fatigue"), fmt.n(L.atl[i]), "last ~7 days", trendSpark(L.atl.slice(-42), seriesColor(2), { label: "Fatigue, last 6 weeks" }))}
+      ${tile(term("form"), fmt.signed(L.tsb[i]), fv ? chip(fv[0], fv[1]) : "", trendSpark(L.tsb.slice(-42), css("--text-secondary"), { zero: true, label: "Form, last 6 weeks; dashed line is zero" }))}
+      ${tile(term("acwr"), fmt.n(L.acwr[i], 2) + "<small>×</small>", av ? chip(av[0], av[1]) : "", trendSpark(L.acwr.slice(-42), css("--text-secondary"), { label: "Load spike, last 6 weeks" }))}
     </div>
     <div class="grid g-2-1">
       ${card("Fitness and fatigue", "Fitness rises when you train consistently; fatigue spikes after hard weeks.",
@@ -717,23 +766,52 @@ function tourStep(i) {
 
 // ================================================================== Activities
 async function renderActivities(app) {
-  const rows = await api("/api/activities");
-  let filter = "all";
-  const draw = () => {
-    const shown = rows.filter((r) => filter === "all" || sportGroup(sportKey(r)).key === filter);
-    $("#list").innerHTML = table(["", "Activity", "When", "Distance", "Time", "Pace", "Avg HR", term("load", "Load"), term("te", "Effect")],
-      shown.map((a) => ({ __row: a.id, cells: [`<span class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${sportColor(a)}"></span>`,
-        `<b>${esc(sportName(a))}</b>`, fmt.dt(a.start_time_t), fmt.km(a.distance_m), fmt.dur(a.moving_s),
-        a.sport === "running" ? fmt.paceSpeed(a.avg_speed) : "–", a.avg_hr ?? "–", fmt.n(a.load), fmt.n(a.aerobic_te, 1)] })),
-      { numCols: [3, 4, 5, 6, 7, 8], onclick: go });
-    document.querySelectorAll(".filters button").forEach((b) => b.classList.toggle("on", b.dataset.f === filter));
+  const rows = await api("/api/activities"); // newest first
+  if (!rows.length) {
+    app.innerHTML = phero({ eyebrow: "Your training log", title: "Activities", text: "Every session your watch recorded shows up here after a sync." }) +
+      `<div class="card empty-state"><h2>No activities yet</h2><p class="muted">Plug in your watch and run <code>python -m zmena watch</code>.</p></div>`;
+    return;
+  }
+  let filter = "all", weeksShown = 8;
+  const mondayOf = (t) => { const d = new Date(t * 1000); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return localIso(d); };
+  const g = (r) => sportGroup(sportKey(r)).key;
+  const since = (days) => rows.filter((r) => r.start_time_t * 1000 > Date.now() - days * 864e5);
+  const last28 = since(28), runKm = sum(last28.filter((r) => g(r) === "running").map((r) => r.distance_m || 0)) / 1000;
+  const counts = {}; rows.forEach((r) => { counts[g(r)] = (counts[g(r)] || 0) + 1; });
+  const cell = (v, l, cls = "") => `<span class="mc ${cls}"><b>${v}</b><i>${l}</i></span>`;
+  const row = (a) => {
+    const run = a.sport === "running", dist = a.distance_m > 100;
+    return `<a class="mrow" href="#/activity/${a.id}">${sportBadge(sportKey(a), sportName(a))}
+      <span class="mr-t"><b>${esc(sportName(a))}</b><span>${new Date(a.start_time_t * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} · ${fmt.hm(a.start_time_t)}</span></span>
+      ${cell(dist ? fmt.km(a.distance_m) : "–", "distance", dist ? "" : "nil")}${cell(fmt.hmin(a.moving_s), "time")}
+      ${cell(run ? fmt.paceSpeed(a.avg_speed) : a.volume_kg ? fmt.n(a.volume_kg / 1000, 1) + " t" : "–", run ? "pace" : a.volume_kg ? "volume" : "", run || a.volume_kg ? "opt" : "opt nil")}
+      ${cell(a.avg_hr ?? "–", "avg HR", "opt" + (a.avg_hr ? "" : " nil"))}${cell(fmt.n(a.load), "load")}</a>`;
   };
-  const counts = {}; rows.forEach((r) => { const k = sportGroup(sportKey(r)).key; counts[k] = (counts[k] || 0) + 1; });
-  app.innerHTML = `${head("Activities", `${rows.length} activities from your watch`)}
-    <div class="filters"><button data-f="all">All · ${rows.length}</button>${SPORT_GROUPS.filter((g) => counts[g.key]).map((g) =>
-      `<button data-f="${g.key}">${g.label} · ${counts[g.key]}</button>`).join("")}</div>
-    <div class="card" id="list"></div>`;
-  document.querySelectorAll(".filters button").forEach((b) => b.addEventListener("click", () => { filter = b.dataset.f; draw(); }));
+  const draw = () => {
+    const shown = rows.filter((r) => filter === "all" || g(r) === filter);
+    const weeks = []; // [monday, rows] in order, newest first
+    shown.forEach((r) => { const k = mondayOf(r.start_time_t); if (!weeks.length || weeks[weeks.length - 1][0] !== k) weeks.push([k, []]); weeks[weeks.length - 1][1].push(r); });
+    $("#list").innerHTML = weeks.slice(0, weeksShown).map(([wk, rs]) => {
+      const secs = sum(rs.map((r) => r.moving_s || 0)), km = sum(rs.filter((r) => g(r) === "running").map((r) => r.distance_m || 0)) / 1000;
+      const bySport = SPORT_GROUPS.map((sg) => [sg, sum(rs.filter((r) => g(r) === sg.key).map((r) => r.moving_s || 0))]).filter(([, s]) => s > 0);
+      return `<section class="wk"><header class="wk-h"><h2>${wk === mondayOf(Date.now() / 1000) ? "This week" : "Week of " + fmt.dshort(wk)}</h2>
+        <span class="wk-sum">${rs.length} session${rs.length === 1 ? "" : "s"} · ${fmt.hmin(secs)}${km >= 0.1 ? ` · ${fmt.n(km, 1)} km run` : ""}</span>
+        <span class="wk-bar" role="img" aria-label="${esc(bySport.map(([sg, s]) => `${sg.label} ${fmt.hmin(s)}`).join(", "))}">${bySport.map(([sg, s]) =>
+          `<i style="flex:${s};background:var(--series-${sg.slot})" data-tip="${esc(`${sg.label}: ${fmt.hmin(s)}`)}"></i>`).join("")}</span></header>
+        <div class="wk-rows">${rs.map(row).join("")}</div></section>`;
+    }).join("") + (weeks.length > weeksShown ? `<button type="button" class="more-btn wk-more" id="wk-more">Show older weeks (${weeks.length - weeksShown} more)</button>` : "");
+    const more = $("#wk-more");
+    if (more) more.addEventListener("click", () => { weeksShown += 8; draw(); });
+    document.querySelectorAll(".filters button").forEach((b) => { b.classList.toggle("on", b.dataset.f === filter); b.setAttribute("aria-pressed", String(b.dataset.f === filter)); });
+  };
+  app.innerHTML = `${phero({ eyebrow: "Your training log", title: "Activities", topic: "hybrid",
+      text: `${rows.length} sessions from your watch, newest first. Open one for its splits, zones and map.`,
+      stats: [[last28.length, "sessions", "last 4 weeks"], [fmt.n(sum(last28.map((r) => r.moving_s || 0)) / 3600, 1) + "<small>h</small>", "training", "last 4 weeks"],
+        [fmt.n(runKm, runKm < 100 ? 1 : 0) + "<small>km</small>", "running", "last 4 weeks"], [rows.length, "in total", "since " + fmt.dshort(localIso(new Date(rows[rows.length - 1].start_time_t * 1000)))]] })}
+    <div class="filters" role="group" aria-label="Sport"><button type="button" data-f="all">All · ${rows.length}</button>${SPORT_GROUPS.filter((sg) => counts[sg.key]).map((sg) =>
+      `<button type="button" data-f="${sg.key}"><i class="fdot" style="background:var(--series-${sg.slot})"></i>${sg.label} · ${counts[sg.key]}</button>`).join("")}</div>
+    <div id="list" class="wk-list"></div>`;
+  document.querySelectorAll(".filters button").forEach((b) => b.addEventListener("click", () => { filter = b.dataset.f; weeksShown = 8; draw(); }));
   draw();
 }
 
@@ -904,14 +982,13 @@ async function renderRunning(app) {
     ["Repetition", fmt.pace(P.repetition), "200–400 m fast reps with full rest. Speed and form."],
   ] : [];
   app.innerHTML = `
-    ${head("Running", `${R.length} runs · last one ${lastRun ? fmt.dshort(lastRun.date) : "–"}`)}
-    ${card("", "", insightList(ov.insights.filter((x) => x.area === "running"), 4))}
-    <div class="grid g4" style="margin-top:16px">
-      ${tile(term("vdot", "Race fitness (VDOT)"), fmt.n(d.vdot, 1), d.vdot_source ? `from ${fmt.km(d.vdot_source.distance_m, 0)} in ${fmt.dur(d.vdot_source.time_s)}` : "")}
-      ${tile(term("vo2max"), fmt.n(lastRun ? lastRun.vo2max : null, 1), "watch estimate")}
-      ${tile(term("cs"), d.critical_speed ? fmt.paceSpeed(d.critical_speed) : "–", d.d_prime ? `plus ${fmt.n(d.d_prime)} m reserve above it` : "")}
-      ${tile("Lifetime on this watch", tot ? fmt.n(tot.distance_m / 1000) + "<small>km</small>" : "–", `${tot ? tot.sessions + " runs · " : ""}longest ${longest ? fmt.km(longest.value, 1) : "–"}`)}
-    </div>
+    ${phero({ eyebrow: "Running", title: "Your engine and your speed", topic: "running",
+      text: `${R.length} run${R.length === 1 ? "" : "s"}${lastRun ? `, the last one on ${fmt.dshort(lastRun.date)}` : ""}. Paces, race predictions and whether your aerobic fitness is moving.`,
+      stats: [[fmt.n(d.vdot, 1), term("vdot", "Race fitness"), d.vdot_source ? `from ${fmt.km(d.vdot_source.distance_m, 0)} in ${fmt.dur(d.vdot_source.time_s)}` : ""],
+        [fmt.n(lastRun ? lastRun.vo2max : null, 1), term("vo2max"), "watch estimate"],
+        [d.critical_speed ? fmt.paceSpeed(d.critical_speed) : "–", term("cs"), d.d_prime ? `plus ${fmt.n(d.d_prime)} m above it` : ""],
+        [tot ? fmt.n(tot.distance_m / 1000) + "<small>km</small>" : "–", "on this watch", `${tot ? tot.sessions + " runs · " : ""}longest ${longest ? fmt.km(longest.value, 1) : "–"}`]] })}
+    ${insightCard(ov.insights, "running")}
     ${section("Your paces", "per km, from your current race fitness (Daniels)")}
     <div class="grid g2">
       ${card("Training paces", "", table(["Zone", "Pace", "Use it for"], paceRows.map((r) => ({ cells: [`<b>${r[0]}</b>`, r[1], `<span class="muted" style="white-space:normal">${r[2]}</span>`] })), { numCols: [1] }))}
@@ -971,14 +1048,13 @@ async function renderStrength(app) {
   const named = E.filter((e) => e.name !== "unlabeled" && e.e1rm_history.length);
   const last4 = S.filter((s) => Date.now() - new Date(s.date + "T12:00:00") < 28 * 864e5);
   app.innerHTML = `
-    ${head("Strength", "Every set your watch logged — reps, weight and rest")}
-    ${card("", "", insightList(ov.insights.filter((x) => x.area === "strength"), 4))}
-    <div class="grid g4" style="margin-top:16px">
-      ${tile("Sessions, last 4 weeks", last4.length, `${fmt.n(last4.length / 4, 1)} per week`)}
-      ${tile(term("volume", "Volume, last 4 weeks"), fmt.n(sum(last4.map((s) => s.volume)) / 1000, 1) + "<small>t</small>")}
-      ${tile("Sets logged", fmt.n(totalSets), `${S.length} sessions total`)}
-      ${tile("Sets without exercise name", unl ? fmt.n((unl.sets / totalSets) * 100) + "%" : "0%", "pick the exercise on the watch, or import your workout app")}
-    </div>
+    ${phero({ eyebrow: "Strength", title: "Every set, every lift", topic: "strength",
+      text: "Reps, weight and rest from your watch, with estimated 1-rep maxes and weekly volume.",
+      stats: [[last4.length, "sessions", `last 4 weeks · ${fmt.n(last4.length / 4, 1)} a week`],
+        [fmt.n(sum(last4.map((s) => s.volume)) / 1000, 1) + "<small>t</small>", term("volume"), "last 4 weeks"],
+        [fmt.n(totalSets), "sets logged", `${S.length} sessions in total`],
+        [unl && totalSets ? fmt.n((unl.sets / totalSets) * 100) + "<small>%</small>" : "0<small>%</small>", "sets without a name", "pick the exercise on the watch"]] })}
+    ${insightCard(ov.insights, "strength")}
     ${section("Progress")}
     <div class="grid g2">
       ${card(term("e1rm", "Strength progression"), `Best estimated 1-rep max per session &nbsp;<select id="ex">${named.map((e) => `<option value="${esc(e.name)}">${esc(e.name.replace(/_/g, " "))}</option>`).join("")}</select>`, canvas("e1rm"))}
@@ -1018,52 +1094,57 @@ async function renderHealth(app) {
   const hrvLevel = last.hrv_status === "balanced" ? ["good", "Balanced"] : last.hrv_status ? ["warning", last.hrv_status] : null;
   const rhrDiff = isNum(last.rhr) && isNum(last.rhr_7d) ? last.rhr - last.rhr_7d : null;
   const c1 = seriesColor(1);
+  const stagesKnown = sleepParts.some((x) => x.value > 0), has = (k) => !!(I[k] && I[k].length);
+  const NIGHT = [ // [name, card, has data]
+    ["Sleep stages", card(stagesKnown ? "Sleep stages" : "Sleep score", "", (stagesKnown ? segmented(sleepParts) : "") + (scores ? `<div class="mini-bars"${stagesKnown ? ` style="margin-top:16px"` : ""}>${scores}</div>` : "")), stagesKnown || !!scores],
+    ["sleep timeline", card("Sleep timeline", "", canvas("hyp", "short")), has("sleep")],
+    ["HRV during sleep", card(term("hrv", "HRV during sleep"), "5-minute readings · shaded = your normal range", canvas("ihrv", "short")), has("hrv")],
+    ["heart rate", card("Heart rate", "Around last night", canvas("ihr", "short")), has("hr")],
+    ["stress", card("Stress", "0–25 resting, 26–50 low, 51–75 medium, 76+ high", canvas("istress", "short")), has("stress")],
+    ["breathing rate and blood oxygen", card("Breathing rate and blood oxygen", `SpO₂ avg ${isNum(last.spo2) ? last.spo2 + "%" : "–"} · breathing avg ${isNum(last.resp) ? last.resp + " /min" : "–"}`,
+      (has("resp") ? canvas("iresp", "xs") : "") + (has("resp") && has("spo2") ? `<div style="height:10px"></div>` : "") + (has("spo2") ? canvas("ispo2", "xs") : "")), has("resp") || has("spo2")],
+  ];
+  const seen = (k) => D.filter((x) => isNum(x[k])).length >= 2; // a trend needs two points
+  const trends = [["rhr", card(term("rhr"), "", canvas("trhr", "short"))], ["hrv", card(term("hrv"), "Nightly average · shaded = normal range", canvas("thrv", "short"))],
+    ["sleep_score", card("Sleep score", "", canvas("tsleep", "short"))], ["stress", card("Daily stress", "", canvas("tstress", "short"))]].filter(([k]) => seen(k));
+  const night = NIGHT.filter((x) => x[2]), missing = NIGHT.filter((x) => !x[2]).map((x, i) => (i ? x[0] : x[0][0].toUpperCase() + x[0].slice(1)));
 
   app.innerHTML = `
-    ${head("Recovery", "Sleep, HRV, resting heart rate and stress from your watch")}
-    ${card("", "", insightList(ov.insights.filter((x) => x.area === "recovery"), 4) +
-      `<p class="muted" style="margin:12px 0 0;font-size:13.5px">Your watch keeps only the last day of this data. Sync every day or two and Zmena builds your long-term history — ${D.length} day(s) so far.</p>`)}
-    <div class="grid g4" style="margin-top:16px">
-      ${tile(term("hrv", "Overnight HRV"), (last.hrv ?? "–") + "<small>ms</small>", (hrvLevel ? chip(...hrvLevel) : "") + (last.hrv_baseline ? ` normal ${last.hrv_baseline[0]}–${last.hrv_baseline[1]}` : ""))}
-      ${tile(term("rhr"), (last.rhr ?? "–") + "<small>bpm</small>", isNum(rhrDiff) ? `${fmt.signed(rhrDiff)} vs your 7-day average` : "")}
-      ${tile("Sleep", isNum(last.sleep_h) ? fmt.n(last.sleep_h, 1) + "<small>h</small>" : "–", isNum(last.sleep_score) ? `score ${last.sleep_score} · ` + (last.sleep_h < 7 ? chip("warning", "Short") : chip("good", "Enough")) : "")}
-      ${tile("Stress (all day)", last.stress ?? "–", isNum(last.stress) ? chip(...(last.stress <= 25 ? ["good", "Resting"] : last.stress <= 50 ? ["info", "Low"] : last.stress <= 75 ? ["warning", "Medium"] : ["critical", "High"])) : "")}
-    </div>
+    ${phero({ eyebrow: "Recovery", title: "Sleep, HRV and stress", topic: "recovery",
+      text: `Your watch keeps only about the last day of this data; Zmena keeps it all. Sync every day or two: ${D.length} day${D.length === 1 ? "" : "s"} collected so far.`,
+      stats: [[(last.hrv ?? "–") + "<small>ms</small>", term("hrv", "overnight HRV"), (hrvLevel ? chip(...hrvLevel) : "") + (last.hrv_baseline ? ` normal ${last.hrv_baseline[0]}–${last.hrv_baseline[1]}` : "")],
+        [(last.rhr ?? "–") + "<small>bpm</small>", term("rhr"), isNum(rhrDiff) ? `${fmt.signed(rhrDiff)} vs 7-day average` : ""],
+        [isNum(last.sleep_h) ? fmt.n(last.sleep_h, 1) + "<small>h</small>" : "–", "sleep", isNum(last.sleep_score) ? `score ${last.sleep_score} · ` + (last.sleep_h < 7 ? chip("warning", "Short") : chip("good", "Enough")) : ""],
+        [last.stress ?? "–", "all-day stress", isNum(last.stress) ? chip(...(last.stress <= 25 ? ["good", "Resting"] : last.stress <= 50 ? ["info", "Low"] : last.stress <= 75 ? ["warning", "Medium"] : ["critical", "High"])) : "no reading"]] })}
+    ${insightCard(ov.insights, "recovery")}
     ${section("Last night", d.intraday_date ? fmt.dshort(d.intraday_date) : "")}
-    <div class="grid g2">
-      ${card("Sleep stages", "", segmented(sleepParts) + `<div class="mini-bars" style="margin-top:16px">${scores}</div>`)}
-      ${card("Sleep timeline", "", canvas("hyp", "short"))}
-      ${card(term("hrv", "HRV during sleep"), "5-minute readings · shaded = your normal range", canvas("ihrv", "short"))}
-      ${card("Heart rate", "Around last night", canvas("ihr", "short"))}
-      ${card("Stress", "0–25 resting, 26–50 low, 51–75 medium, 76+ high", canvas("istress", "short"))}
-      ${card("Breathing rate and blood oxygen", `SpO₂ avg ${isNum(last.spo2) ? last.spo2 + "%" : "–"} · breathing avg ${isNum(last.resp) ? last.resp + " /min" : "–"}`, canvas("iresp", "xs") + `<div style="height:10px"></div>` + canvas("ispo2", "xs"))}
-    </div>
-    ${multi ? section("Trends") + `<div class="grid g2">
-      ${card(term("rhr"), "", canvas("trhr", "short"))}${card(term("hrv"), "Nightly average · shaded = normal range", canvas("thrv", "short"))}
-      ${card("Sleep score", "", canvas("tsleep", "short"))}${card("Daily stress", "", canvas("tstress", "short"))}</div>` : ""}`;
+    ${night.length ? `<div class="grid g2">${night.map((x) => x[1]).join("")}</div>` : ""}
+    ${missing.length ? `<div class="card nodata"><span class="sbadge off">${glyph("rest")}</span><div><b>${night.length ? "Not recorded last night" : "No overnight data yet"}</b>
+      <p class="muted">${esc(missing.join(", "))}. ${night.length ? "The watch records these only when it's worn overnight and synced the next day." : "Wear the watch to sleep, then sync in the morning: sleep stages, overnight HRV, heart rate and stress appear here."}</p></div></div>` : ""}
+    ${multi && trends.length ? section("Trends") + `<div class="grid g2">${trends.map((t) => t[1]).join("")}</div>` : ""}`;
 
   const tl = (arr) => arr.map(([t]) => fmt.hm(t));
-  if (I.hr) chart("ihr", "line", tl(I.hr), [line("Heart rate", I.hr.map(([, v]) => v), c1)], options({ yFmt: (v) => fmt.n(v) + " bpm", yTicks: 4 }));
-  if (I.stress) chart("istress", "bar", tl(I.stress), [{ ...bars("Stress", I.stress.map(([, v]) => v), c1), borderRadius: 1 }], options({ max: 100, yTicks: 4 }));
-  if (I.hrv) {
+  if (has("hr")) chart("ihr", "line", tl(I.hr), [line("Heart rate", I.hr.map(([, v]) => v), c1)], options({ yFmt: (v) => fmt.n(v) + " bpm", yTicks: 4 }));
+  if (has("stress")) chart("istress", "bar", tl(I.stress), [{ ...bars("Stress", I.stress.map(([, v]) => v), c1), borderRadius: 1 }], options({ max: 100, yTicks: 4 }));
+  if (has("hrv")) {
     const b = last.hrv_baseline;
     chart("ihrv", "line", tl(I.hrv), [line("HRV", I.hrv.map(([, v]) => v), c1)],
       options({ yFmt: (v) => fmt.n(v) + " ms", yTicks: 4, band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }));
   }
-  if (I.resp) chart("iresp", "line", tl(I.resp), [line("Breathing", I.resp.map(([, v]) => v), c1)], options({ yTicks: 3, yFmt: (v) => fmt.n(v) + "/min" }));
-  if (I.spo2) chart("ispo2", "line", tl(I.spo2), [dots("SpO₂", I.spo2.map(([, v]) => v), c1)], options({ max: 100, yTicks: 3, yFmt: (v) => fmt.n(v) + "%" }));
-  if (I.sleep && I.sleep.length) {
+  if (has("resp")) chart("iresp", "line", tl(I.resp), [line("Breathing", I.resp.map(([, v]) => v), c1)], options({ yTicks: 3, yFmt: (v) => fmt.n(v) + "/min" }));
+  if (has("spo2")) chart("ispo2", "line", tl(I.spo2), [dots("SpO₂", I.spo2.map(([, v]) => v), c1)], options({ max: 100, yTicks: 3, yFmt: (v) => fmt.n(v) + "%" }));
+  if (has("sleep")) {
     const lv = { awake: 3, rem: 2, light: 1, deep: 0 }, names = ["Deep", "Light", "REM", "Awake"], pts = [];
     I.sleep.forEach(([t, l], k) => { pts.push([t, lv[l] ?? null]); const nx = I.sleep[k + 1]; if (nx) pts.push([nx[0] - 1, lv[l] ?? null]); });
     chart("hyp", "line", pts.map(([t]) => fmt.hm(t)), [{ ...line("Stage", pts.map(([, v]) => v), c1), tension: 0, stepped: true }],
       options({ min: -0.2, max: 3.2, yTicks: 4, yFmt: (v) => names[Math.round(v)] ?? "" }));
-  } else chart("hyp", "line", [], [{ data: [] }], options({})); // says "No data yet" instead of leaving a blank box
+  }
   if (multi) {
     const dl = D.map((x) => fmt.dshort(x.date)), b = last.hrv_baseline, dm = { dates: D.map((x) => x.date) };
-    chart("trhr", "line", dl, [trendLine("Resting HR", D.map((x) => x.rhr), c1)], options({}), dm);
-    chart("thrv", "line", dl, [trendLine("HRV", D.map((x) => x.hrv), c1)], options({ band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }), dm);
-    chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }), dm);
-    chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }), dm);
+    if (seen("rhr")) chart("trhr", "line", dl, [trendLine("Resting HR", D.map((x) => x.rhr), c1)], options({}), dm);
+    if (seen("hrv")) chart("thrv", "line", dl, [trendLine("HRV", D.map((x) => x.hrv), c1)], options({ band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }), dm);
+    if (seen("sleep_score")) chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }), dm);
+    if (seen("stress")) chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }), dm);
   }
 }
 
@@ -1078,7 +1159,7 @@ async function renderNutrition(app) {
       <li>Export to a spreadsheet and send it to this computer.</li><li>Drop it above. Re-import any time — days are updated, never duplicated.</li></ol>`;
 
   if (!D.length) {
-    app.innerHTML = `${head("Nutrition", "Food, body weight and energy balance next to your training")}
+    app.innerHTML = `${phero({ eyebrow: "Nutrition", title: "Fuel for the work", topic: "nutrition", text: "Food, body weight and energy balance next to your training, from your MacroFactor export." })}
       <div class="grid g2">${card("Connect MacroFactor", "MacroFactor has no public API, so Zmena reads its data export.", drop + how)}
       ${card("What you'll get", "", `<ul class="steps"><li><b>Energy balance</b> — intake vs MacroFactor's expenditure, next to your training load</li>
         <li><b>Protein per kg</b> against the 1.6 g/kg muscle-building target</li><li><b>Weight trend</b> and weekly rate, with a warning when loss is fast enough to cost muscle</li>
@@ -1091,14 +1172,13 @@ async function renderNutrition(app) {
   const macroK = isNum(a7.protein) ? [a7.protein * 4, (a7.carbs || 0) * 4, (a7.fat || 0) * 9] : null;
   const lbl = D.map((x) => fmt.dshort(x.date));
   app.innerHTML = `
-    ${head("Nutrition", `${D.length} days imported · last ${fmt.dshort(D[D.length - 1].date)}`)}
-    ${card("", "", insightList(ov.insights.filter((x) => x.area === "nutrition"), 4))}
-    <div class="grid g4" style="margin-top:16px">
-      ${tile("Calories, 7-day avg", fmt.n(a7.kcal) + "<small>kcal</small>", isNum(a7.expenditure) ? `burning ~${fmt.n(a7.expenditure)} kcal` : "")}
-      ${tile(term("balance"), isNum(bal) ? fmt.signed(bal) + "<small>kcal/day</small>" : "–", isNum(bal) ? chip(...(bal < -750 ? ["warning", "Large deficit"] : bal < -150 ? ["info", "Deficit"] : bal > 400 ? ["warning", "Large surplus"] : bal > 150 ? ["info", "Surplus"] : ["good", "Maintenance"])) : "")}
-      ${tile(term("protein"), isNum(gkg) ? fmt.n(gkg, 1) + "<small>g/kg</small>" : "–", isNum(gkg) ? `${fmt.n(a7.protein)} g/day · ` + chip(...(gkg >= 1.6 ? ["good", "On target"] : ["warning", "Below 1.6"])) : "")}
-      ${tile("Trend weight", weight ? fmt.n(weight, 1) + "<small>kg</small>" : "–", isNum(d.weekly_rate_kg) ? `${fmt.signed(d.weekly_rate_kg, 2)} kg/week` : "")}
-    </div>
+    ${phero({ eyebrow: "Nutrition", title: "Fuel for the work", topic: "nutrition",
+      text: `${D.length} days from MacroFactor, the last on ${fmt.dshort(D[D.length - 1].date)}. Averages are over the last 7 days.`,
+      stats: [[fmt.n(a7.kcal) + "<small>kcal</small>", "eaten a day", isNum(a7.expenditure) ? `burning ~${fmt.n(a7.expenditure)} kcal` : ""],
+        [isNum(bal) ? fmt.signed(bal) + "<small>kcal</small>" : "–", term("balance"), isNum(bal) ? chip(...(bal < -750 ? ["warning", "Large deficit"] : bal < -150 ? ["info", "Deficit"] : bal > 400 ? ["warning", "Large surplus"] : bal > 150 ? ["info", "Surplus"] : ["good", "Maintenance"])) : ""],
+        [isNum(gkg) ? fmt.n(gkg, 1) + "<small>g/kg</small>" : "–", term("protein"), isNum(gkg) ? `${fmt.n(a7.protein)} g/day · ` + chip(...(gkg >= 1.6 ? ["good", "On target"] : ["warning", "Below 1.6"])) : ""],
+        [weight ? fmt.n(weight, 1) + "<small>kg</small>" : "–", "trend weight", isNum(d.weekly_rate_kg) ? `${fmt.signed(d.weekly_rate_kg, 2)} kg/week` : ""]] })}
+    ${insightCard(ov.insights, "nutrition")}
     <div class="grid g2">
       ${card("Calories in vs out", "Daily intake and MacroFactor's expenditure estimate", legend([[seriesColor(1), "Eaten"], [seriesColor(2), "Expenditure"]]) + canvas("kcal"))}
       ${card("Body weight", "Daily scale weight (dots) and smoothed trend (line)", legend([[seriesColor(1), "Trend"], [seriesColor(3), "Scale"]]) + canvas("wt"))}
@@ -1146,27 +1226,51 @@ async function renderTraining(app) {
   const W = o.weekly.slice(-4);
   const low = sum(W.map((w) => w.low_s)), all = sum(W.map((w) => w.low_s + w.mid_s + w.high_s));
   const zc = zoneColors();
-  app.innerHTML = `<div class="prose" style="max-width:1000px">
-    ${head("Guide", "Your zones, how to use them, and how every number is calculated")}
-    ${section("Your heart-rate zones", `threshold HR ${p.lthr} bpm · max ${p.hr_max} · resting ${p.hr_rest}`)}
-    ${card("", "", table(["Zone", "Heart rate", "Feels like", "Use it for"], [
-      ["1 · Recovery", `under ${z[0]}`, "Very easy, full conversation", "Warm-ups, recovery days"],
-      ["2 · Aerobic", `${z[0]}–${z[1] - 1}`, "Easy, can talk in sentences", "Most of your running — builds the base"],
-      ["3 · Tempo", `${z[1]}–${z[2] - 1}`, "Steady, short phrases", "Marathon-pace work; use sparingly"],
-      ["4 · Threshold", `${z[2]}–${z[3] - 1}`, "Comfortably hard", "Threshold intervals"],
-      ["5 · Max", `${z[3]} and up`, "Hard, a few words", "VO₂max intervals, races"],
-    ].map((c, i) => ({ cells: [`<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${zc[i]};margin-right:8px"></span><b>${c[0]}</b>`, c[1], c[2], `<span class="muted">${c[3]}</span>`] })), { numCols: [1] }))}
-    <p class="muted" style="font-size:13.5px">Zones follow Joe Friel's method, based on your lactate-threshold heart rate. Heart-rate-reserve (Karvonen) alternative: 60–70% = ${k[1]}–${k[2]}, 70–80% = ${k[2]}–${k[3]}, 80–90% = ${k[3]}–${k[4]} bpm.</p>
+  const ZONES = [
+    ["Recovery", `under ${z[0]}`, "Very easy, full conversation", "Warm-ups, recovery days"],
+    ["Aerobic", `${z[0]}–${z[1] - 1}`, "Easy, can talk in sentences", "Most of your running: builds the base"],
+    ["Tempo", `${z[1]}–${z[2] - 1}`, "Steady, short phrases", "Marathon-pace work; use sparingly"],
+    ["Threshold", `${z[2]}–${z[3] - 1}`, "Comfortably hard", "Threshold intervals"],
+    ["Max", `${z[3]}+`, "Hard, a few words", "VO₂max intervals, races"],
+  ];
+  app.innerHTML = `<div style="max-width:1100px">
+    ${phero({ eyebrow: "Guide", title: "Your zones and your numbers", topic: "running",
+      text: "The heart-rate zones your plan uses, how your time splits across them, and how every number in Zmena is calculated.",
+      stats: [[p.lthr + "<small>bpm</small>", "threshold HR"], [p.hr_max + "<small>bpm</small>", "max HR"], [p.hr_rest + "<small>bpm</small>", "resting HR"]] })}
+    ${section("Your heart-rate zones", "Friel, from your threshold heart rate")}
+    <div class="zones">${ZONES.map((c, i) => `<div class="zone" style="--zc:${zc[i]}"><div class="zn">Zone ${i + 1}</div><b>${c[0]}</b>
+      <div class="zbpm">${c[1]}<small> bpm</small></div><p>${c[2]}</p><p class="muted">${c[3]}</p></div>`).join("")}</div>
+    <p class="muted small" style="margin-top:10px">Heart-rate-reserve (Karvonen) alternative: 60–70% = ${k[1]}–${k[2]}, 70–80% = ${k[2]}–${k[3]}, 80–90% = ${k[3]}–${k[4]} bpm.</p>
     ${section("How you've been training", "last 4 weeks, all activities with heart rate")}
     ${card("", "Research on endurance athletes (Seiler) finds ~80% of time easy and ~20% hard works best.", segmented([
       { value: low, color: zc[0], ink: "#0b0b0b", label: "Easy (zones 1–2)", text: fmt.hmin(low) },
       { value: sum(W.map((w) => w.mid_s)), color: zc[2], label: "Moderate (zone 3)", text: fmt.hmin(sum(W.map((w) => w.mid_s))) },
       { value: sum(W.map((w) => w.high_s)), color: zc[4], label: "Hard (zones 4–5)", text: fmt.hmin(sum(W.map((w) => w.high_s))) }]) +
       (all ? `<p class="muted" style="margin:10px 0 0">Note: strength and breathwork count here too, and their heart rate is mostly low.</p>` : ""))}
-    ${section("How Zmena measures you")}
-    ${card("", "", `<div class="verdicts">${Object.keys(G).map((key) => verdictRow(`<b style="color:var(--text-primary)">${esc(G[key][0])}</b>`, "", null, `${esc(G[key][1])} <br><span style="opacity:.8">${esc(G[key][2])}</span>`)).join("")}</div>`)}
+    ${section("How Zmena measures you", `${Object.keys(G).length} terms`)}
+    <label class="lsearch gsearch"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+      <input id="g-q" type="search" placeholder="Find a term: form, VDOT, HRV…" aria-label="Search the glossary"></label>
+    <div id="gloss">${GLOSS_GROUPS.map(([gname, topic, keys]) => `<section class="ggroup" data-group>
+      <h3 class="area-h"><span class="gdot t-${topic}"></span>${gname}</h3>
+      <div class="gterms">${keys.filter((key) => G[key]).map((key) => `<details class="gterm" data-text="${esc((G[key][0] + " " + G[key][1] + " " + G[key][2]).toLowerCase())}">
+        <summary><b>${esc(G[key][0])}</b><span>${esc(G[key][1])}</span></summary><p class="how">${esc(G[key][2])}</p></details>`).join("")}</div></section>`).join("")}</div>
+    <p class="empty" id="g-none" hidden>No term matches.</p>
   </div>`;
+  $("#g-q").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    app.querySelectorAll(".gterm").forEach((t) => { t.hidden = !!q && !t.dataset.text.includes(q); });
+    app.querySelectorAll("[data-group]").forEach((s) => { s.hidden = ![...s.querySelectorAll(".gterm")].some((t) => !t.hidden); });
+    $("#g-none").hidden = !!app.querySelector(".gterm:not([hidden])");
+  });
 }
+// The glossary in the order you meet it; every G key is listed once (checked in the browser test)
+const GLOSS_GROUPS = [
+  ["Readiness and load", "hybrid", ["readiness", "fitness", "fatigue", "form", "acwr", "load", "te", "trimp", "recovery"]],
+  ["Running", "running", ["vo2max", "vdot", "cs", "ef", "decoupling", "gap", "ngp", "if", "pc", "cadence", "gct", "vo", "vr"]],
+  ["Strength", "strength", ["e1rm", "volume"]],
+  ["Recovery", "recovery", ["hrv", "rhr"]],
+  ["Nutrition", "nutrition", ["balance", "protein"]],
+];
 
 // ================================================================== Profile (athlete shape)
 /* Radar drawn as plain SVG so the page and the downloadable card share one renderer.
@@ -1350,7 +1454,9 @@ async function renderGoals(app) {
       <div class="gs">${pace ? chip(pace[0], pace[1]) : ""}<button class="link-btn" data-del="${x.id}" type="button" aria-label="Remove goal">Remove</button></div>
     </div>`;
   };
-  const skillCard = (s) => `<div class="skill ${s.level ? "" : "locked"}" data-tip="${esc(s.desc + (s.levels_text ? " Levels: " + s.levels_text.join(" · ") : s.thresholds ? " Levels: " + s.thresholds.map((t) => unitFmt(t, s.unit)).join(" · ") : ""))}">
+  const AREA_TOPIC = { running: "running", engine: "running", strength: "strength", recovery: "recovery", body: "nutrition", hybrid: "hybrid", volume: "hybrid", consistency: "hybrid" };
+  const skillCard = (s) => `<div class="skill t-${AREA_TOPIC[s.area] || "hybrid"} ${s.level ? "" : "locked"}" data-tip="${esc(s.desc + (s.levels_text ? " Levels: " + s.levels_text.join(" · ") : s.thresholds ? " Levels: " + s.thresholds.map((t) => unitFmt(t, s.unit)).join(" · ") : ""))}">
+      <div class="sk-area">${esc(AREA_NAMES[s.area] || s.area)}</div>
       <div class="top"><b>${esc(s.name)}</b><span class="pips">${[1, 2, 3, 4].map((i) => `<i class="${i <= s.level ? "on" : ""}"></i>`).join("")}</span></div>
       <div class="lv">${esc(g.level_names[s.level])}${s.value != null ? ` · ${unitFmt(s.value, s.unit)}` : ""}</div>
       ${s.id === "hybrid" ? `<div class="muted small">${esc(s.next_text)}</div>` :
@@ -1361,7 +1467,12 @@ async function renderGoals(app) {
   const options = Object.entries(g.metrics).map(([k, m]) => `<option value="${k}">${esc(m.label)}</option>`).join("");
 
   app.innerHTML = `
-    ${head("Goals & skills", "Pick your focus, set targets, and level up across everything a complete athlete needs")}
+    ${phero({ eyebrow: "Goals & skills", title: "Level up, honestly", topic: "hybrid",
+      text: "Pick your focus, set targets with real forecasts, and unlock skills across everything a complete athlete needs.",
+      stats: [[esc(FOCUS[g.focus] ? FOCUS[g.focus][0] : "Hybrid"), "focus"],
+        [g.goals.length ? `${g.goals.filter((x) => x.done).length}<small>/${g.goals.length}</small>` : "0", "goals reached"],
+        [`${g.skills.filter((s) => s.level > 0).length}<small>/${g.skills.length}</small>`, "skills unlocked"],
+        [sum(g.skills.map((s) => s.level)), "levels earned", `of ${g.skills.length * 4}`]] })}
     ${section("Your focus", "changes your score, your recommendations and the order of the app")}
     <div class="grid g3 focus-pick">${Object.entries(FOCUS).map(([k, [n, t]]) => `<button type="button" class="card fp ${g.focus === k ? "on" : ""}" data-focus="${k}">
       <b>${n}</b><span>${esc(t)}</span></button>`).join("")}</div>
@@ -1384,7 +1495,7 @@ async function renderGoals(app) {
     </div>
 
     ${section("Skills", "unlocked automatically from your watch data; hover a skill for its levels")}
-    ${areas.map((ar) => `<h3 class="area-h">${AREA_NAMES[ar]}</h3><div class="skills">${g.skills.filter((s) => s.area === ar).map(skillCard).join("")}</div>`).join("")}`;
+    <div class="skills">${areas.map((ar) => g.skills.filter((s) => s.area === ar).map(skillCard).join("")).join("")}</div>`;
 
   const drawGoal = () => { $("#goal-radar").innerHTML = radarSVG({ ...a, goal_shape: shape }, c, { compare: false }); };
   drawGoal();
@@ -1422,7 +1533,6 @@ async function renderGoals(app) {
 }
 
 // ================================================================== Plan (coach mode)
-const KIND_ICON = { lower: "▲", upper: "▲", full: "▲", full_b: "▲", threshold: "◆", intervals: "◆", easy: "●", long: "●", zone2: "●", rest: "○", done: "✓" };
 const intensity = (s) => (s.deload ? "Deload" : s.kind === "unavailable" ? "Off" : s.kind === "rest" ? "Rest" : s.kind === "done" ? "Done" : s.hard ? "Hard" : "Easy");
 
 // plan-vs-reality statuses: icon + label always travel with the colour
@@ -1443,14 +1553,34 @@ function sessionCard(s, { compact = false, status = null, actions = false, overr
     : (isToday && !off && !st ? `<button class="link-btn" data-day="${s.date}" data-act="done">Done without watch</button>` : "") +
       (override === "done" ? `<button class="link-btn" data-day="${s.date}" data-act="clear">Undo “done”</button>` :
         !st && !(isToday && off) ? `<button class="link-btn" data-day="${s.date}" data-act="unavailable">Can't train this day</button>` : "");
-  return `<div class="sess ${off ? "off" : s.hard ? "hard" : "easy"} ${isToday ? "today" : ""}">
-    <div class="sh"><div><div class="sd">${day} <span class="muted">${fmt.dshort(s.date)}</span></div>
-      <div class="st"><span class="ki" aria-hidden="true">${KIND_ICON[s.kind] || "●"}</span>${esc(s.title)}</div></div>
-      <div class="sm">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span>` : s.minutes ? `<b>${s.minutes} min</b>` : ""}<span class="it">${st ? esc(status.note) : intensity(s)}</span></div></div>
-    ${(compact && off) || !s.steps.length ? "" : `<ul>${s.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
-    ${compact ? "" : `<div class="why">${esc(s.why)} ${off ? "" : learnLink(s.kind)}</div>`}
-    ${btns ? `<div class="acts">${btns}</div>` : ""}
-  </div>`;
+  const sport = KIND_SPORT[s.kind];
+  const { main, notes } = splitSteps(s.steps, off);
+  return `<article class="sess ${off ? "off" : s.hard ? "hard" : "easy"} ${isToday ? "today" : ""}" style="${sport ? `--sc:var(--series-${sportGroup(sport).slot})` : ""}">
+    <header class="ss-h">${sportBadge(s.kind)}<div class="sd">${day} <span>${fmt.dshort(s.date)}</span></div>
+      ${s.minutes ? `<div class="ss-min"><b>${s.minutes}</b>min</div>` : ""}</header>
+    <div class="ss-b">
+      <h3 class="st">${esc(s.title)}</h3>
+      <div class="ss-tags">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span><span class="it">${esc(status.note)}</span>`
+        : `<span class="itag ${off ? "" : s.hard ? "hard" : "easy"}">${intensity(s)}</span>`}</div>
+      ${(compact && off) || !main.length ? "" : `<ul class="ss-list">${main.join("")}</ul>`}
+      ${notes.length && !compact ? `<details class="ss-more"${isToday ? " open" : ""}><summary>${off ? "Ideas for today" : "Warm-up and rest"}</summary><ul>${notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
+      ${compact ? "" : `<p class="why">${esc(s.why)} ${off ? "" : learnLink(s.kind)}</p>`}
+      ${btns ? `<div class="acts">${btns}</div>` : ""}
+    </div>
+  </article>`;
+}
+// A session's steps, sorted for reading: the work itself up front (lift · sets × reps · kg, paces in bold),
+// warm-up / rest / optional lines one click away.
+const NOTE_STEP = /^(warm up|rest |optional|take |finish )/i;
+function splitSteps(steps, off) {
+  const main = [], notes = [];
+  steps.forEach((x) => {
+    if (off || NOTE_STEP.test(x)) { notes.push(x); return; }
+    const m = x.match(/^(.+?) (\d+ × [\d–]+(?: min| s)?(?: per leg| per side)?)(?: @ ([\d.,]+ kg))?(?:, (.+))?$/);
+    if (m && !/\d:\d\d\/km/.test(x)) main.push(`<li class="lift"><span>${esc(m[1])}${m[4] ? `<em>${esc(m[4])}</em>` : ""}</span><b>${esc(m[2])}</b><b class="kg">${m[3] ? esc(m[3]) : ""}</b></li>`);
+    else main.push(`<li>${esc(x).replace(/(\d+:\d\d\/km(?:–\d+:\d\d\/km)?)/g, "<b>$1</b>")}</li>`);
+  });
+  return { main, notes };
 }
 
 function adherenceCalendar(a) {
@@ -1498,18 +1628,13 @@ async function renderPlan(app) {
   const avail = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n, i) =>
     `<button type="button" class="wd ${away.has(i) ? "" : "on"}" data-wd="${i}" aria-pressed="${!away.has(i)}">${n}</button>`).join("");
   app.innerHTML = `
-    ${head("Your week", "A rolling 7-day plan built from your focus, your goals and how recovered you are. It updates every time you sync.")}
-    <div class="card plan-hero">
-      <div><div class="label">This week's theme</div><div class="name">${esc(p.theme)}</div><p class="muted" style="margin:4px 0 0">${esc(p.reason)}</p>
-        ${p.deload ? `<p class="block-line"><b>Deload</b> until ${fmt.dshort(p.deload.end)} · <button type="button" class="link-btn" id="skip-deload">I feel fresh, skip it</button></p>`
-          : p.starter ? "" : `<p class="block-line" data-tip="Zmena plans a lighter week after 4–6 hard weeks (sooner if readiness, recovery or how your lifts feel say you're tired). Light weeks you take on your own count too.">Build week <b>${p.build_weeks + 1}</b> · lighter week after week 5</p>`}</div>
-      <div class="plan-stats">
-        <div><b>${p.training_days}</b><span>training days<br><span class="muted">${p.recent_days ? "you averaged " + fmt.n(p.recent_days, 1) : "new routine"}</span></span></div>
-        <div><b>${fmt.n(p.planned_min / 60, 1)} h</b><span>planned<br><span class="muted">${p.recent_min ? "you averaged " + fmt.n(p.recent_min / 60, 1) + " h" : "a gentle start"}</span></span></div>
-        <div><b>${p.readiness ?? "–"}</b><span>${term("readiness")}<br><span class="muted">today</span></span></div>
-      </div>
-      <a class="btn" href="/api/plan.ics" download>Add to calendar</a>
-    </div>
+    ${phero({ eyebrow: "Your week · this week's theme", title: esc(p.theme),
+      text: esc(p.reason) + (p.deload ? `<span class="block-line"><b>Deload</b> until ${fmt.dshort(p.deload.end)} · <button type="button" class="link-btn" id="skip-deload">I feel fresh, skip it</button></span>`
+        : p.starter ? "" : `<span class="block-line" data-tip="Zmena plans a lighter week after 4–6 hard weeks (sooner if readiness, recovery or how your lifts feel say you're tired). Light weeks you take on your own count too.">Build week <b>${p.build_weeks + 1}</b> · lighter week after week 5</span>`),
+      stats: [[p.training_days, "training days", p.recent_days ? "you averaged " + fmt.n(p.recent_days, 1) : "new routine"],
+        [fmt.n(p.planned_min / 60, 1) + "<small>h</small>", "planned", p.recent_min ? "you averaged " + fmt.n(p.recent_min / 60, 1) + " h" : "a gentle start"],
+        [p.readiness ?? "–", term("readiness"), "today"]],
+      side: `<a class="btn" href="/api/plan.ics" download>Add to calendar</a><span class="ph-note">Rolling 7 days from your focus, goals and recovery. It updates every time you sync.</span>` })}
     ${p.notes.length ? `<div class="card notes">${p.notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : ""}
     ${p.hold ? `<div class="card notes"><p>Holding the load steady this week: recovery or the load spike says you shouldn't add more yet.</p></div>` : ""}
     <div class="avail"><span class="muted">Days you can usually train:</span>${avail}<span id="wd-msg" class="muted small"></span></div>
@@ -1521,7 +1646,7 @@ async function renderPlan(app) {
     ${section("Last week", `${fmt.dshort(r.week_start)} – ${fmt.dshort(r.week_end)}`)}
     ${card("", "", reportBlock(r) + (r.sessions ? `<div class="share-row"><button class="btn" id="week-share">Download week card</button><span class="muted small">A 1200×630 image for a story or a group chat. Nothing is uploaded.</span></div>` : ""))}
 
-    ${section("How this plan is built")}
+    <details class="fold"><summary><span class="fold-t">How this plan is built</span><span class="fold-s">Your paces, the 1-rep maxes behind your weights, and the ${p.principles.length} rules the coach follows</span></summary>
     <div class="grid g2">
       ${card("Your numbers", "", `<div class="verdicts">
         ${pc ? verdictRow("Easy pace", `${fmt.pace(pc.easy[0])}–${fmt.pace(pc.easy[1])} /km`) + verdictRow("Threshold pace", fmt.pace(pc.threshold) + " /km") + verdictRow("Interval pace", fmt.pace(pc.interval) + " /km") : ""}
@@ -1532,7 +1657,7 @@ async function renderPlan(app) {
         <button class="btn" type="submit">Save</button> <span id="rm-msg" class="muted small"></span></form>`)}
       ${card("Rules", "", `<ul class="rules">${p.principles.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <a class="learn-link" href="#/learn/zmena">How strong is the evidence for each rule? →</a>`)}
-    </div>`;
+    </div></details>`;
 
   if ($("#week-share")) shareButton($("#week-share"), () => downloadWeekCard(r));
   const skip = $("#skip-deload");
@@ -1792,7 +1917,9 @@ const learnLink = (kind, label = "Why this works") => LEARN_FOR[kind] ? `<a clas
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const PC_GROUP = { running: ["Running", 1], strength: ["Strength", 2], cycling: ["Cycling", 4], other: ["Other", 5] };
 const PERIOD_NAME = { 4: "Last 4 weeks", 12: "Last 12 weeks", 26: "Last 6 months", 52: "Last 12 months" };
-const split = (text, base = 0) => [...text].map((ch, i) => ch === " " ? " " : `<span class="ch" style="--i:${base + i}">${esc(ch)}</span>`).join("");
+// Letters animate one by one, but a line may only break between words: each word is an unbreakable group
+const split = (text, base = 0) => { let i = base;
+  return text.split(" ").map((w) => `<span class="w">${[...w].map((ch) => `<span class="ch" style="--i:${i++}">${esc(ch)}</span>`).join("")}</span>`).join(" "); };
 
 function countUp(el, to, digits = 0, dur = 1300) {
   if (!isNum(to)) { el.textContent = "–"; return; }
@@ -1908,7 +2035,14 @@ function progressSlides(d) {
 
   const A = d.archetype, changed = A.then.name !== A.now.name && A.then.name !== "Getting started";
   const od = isNum(d.overall.from) && isNum(d.overall.to) ? d.overall.to - d.overall.from : null;
-  S.push({ id: "finale", dur: 0, html: `<div class="pc-kicker rise">${changed ? `From ${esc(A.then.name)} to` : "You are"}</div>
+  const hexMark = (() => { // the shape you ended on, as a quiet emblem behind the name
+    const sh = d.shape; if (!sh || !sh.axes) return "";
+    const n = sh.axes.length, pt = (i, v) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / n; return [100 + Math.cos(a) * 90 * (v / 100), 100 + Math.sin(a) * 90 * (v / 100)]; };
+    const poly = (vals) => vals.map((v, i) => pt(i, v).map((x) => x.toFixed(1)).join(",")).join(" ");
+    return `<svg class="pc-emblem" viewBox="0 0 200 200" aria-hidden="true"><polygon class="ring" points="${poly(sh.axes.map(() => 100))}"/>
+      <polygon class="fill" points="${poly(sh.axes.map((k) => sh.now[k] ?? 0))}"/></svg>`;
+  })();
+  S.push({ id: "finale", dur: 0, html: `${hexMark}<div class="pc-kicker rise">${changed ? `From ${esc(A.then.name)} to` : "You are"}</div>
       <h2 class="pc-arch">${split(A.now.name.toUpperCase())}</h2>
       <p class="pc-line rise" style="--d:1.1s">${esc(A.now.line)}</p>
       ${isNum(d.overall.to) ? `<div class="pc-score rise" style="--d:1.4s">${esc(d.overall_name)} <b data-count="${d.overall.to}">0</b>${od ? ` <span class="${od > 0 ? "up" : "down"}">${fmt.signed(od)}</span>` : ""}</div>` : ""}

@@ -141,6 +141,17 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] `python -m zmena check-library` re-verifies the catalogue: every YouTube video is still published by the channel we credit (oEmbed), and every DOI resolves (Crossref). Tests enforce the honesty rules offline
 - [x] **Charts**: time-range chips (4W, 3M, 6M, 1Y, All, remembered per chart), legend entries that show or hide a series, a table view, CSV export, full screen, and on per-run charts a click opens that run. Fitness and form share one range
 - [x] Fixed: the sleep timeline was a blank box when there was no data; x-axis dates could collide on narrow cards
+
+### Sprint 10: "Design v3: the whole app at Library quality" (done 2026-12-08)
+- [x] One hero per page, on the Library's pattern: an ink surface with the topic's colour glow and line art, a display headline, one line of context and the page's 3–4 headline numbers. Plan, Activities, Running, Strength, Recovery, Nutrition, Goals and Guide all have one; on Shape the archetype card is the hero. The separate tile rows these heroes replace are gone
+- [x] Sport identity is colour plus a glyph everywhere a session appears: activity rows, plan cards and Today's session
+- [x] **Activities**: grouped by week, with each week's sessions, time, km run and a split bar by sport. Rows are links showing distance, time, pace or volume, average heart rate and load. Eight weeks at first, then "Show older weeks". The always-empty Effect column is gone
+- [x] **Plan**: session cards have a sport-coloured header with the day and minutes. Lifts read as exercise · sets × reps · kg, and paces are bold. Warm-up and rest notes are one click away, and "Can't train this day" is a quiet chip. "How this plan is built" starts folded
+- [x] **Today**: the four status tiles carry a 6-week trend line, and the lift-RPE prompt has the strength colour
+- [x] **Guide**: five zone cards instead of a table, and a searchable glossary grouped by topic (each term expands to show how it's calculated)
+- [x] **Recovery**: only the overnight charts that have data are drawn, and one note names what wasn't recorded. Trend charts with fewer than two readings are hidden instead of showing an empty box
+- [x] **Goals**: one dense skills grid, each card naming its area in the area's colour, instead of half-empty rows per area
+- [x] README screenshots retaken from the demo athlete
 - Auto-sync when the watch is plugged in (tray app)
 - Garmin Connect / Strava export import for full history
 - Body Battery decoding, sleep-need model, HRV trend with smallest worthwhile change
@@ -165,4 +176,5 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** The demo athlete goes through the real analysis pipeline, so demo screenshots never drift from what users see. Public material never uses real training data.
 - **2026-12-08** Design v2: the product had the look of a generic admin template. Zmena now owns an ink frame and a condensed "scoreboard" face for numbers, while body text stays in the system font for readability. Chart colours are unchanged (validated palette). The font is bundled because the app is local-first.
 - **2026-12-08** The Library only lists free content, and every item states its evidence grade. "Coaching practice" is an honest grade, not a failure: it means experienced coaches agree but no trial has tested it. We grade our own rules the same way. Two come out weak (readiness-based adjustment: limited; planned deloads: limited, since a 2024 RCT found no benefit), and we say so in the app.
+- **2026-12-08** Design v3 applies the Library's rules to every page: one visual hero, colour and imagery that carry identity, short blocks with detail one click away, and no box that only says "no data". Data stays in the validated palette; sport colours are its fixed categorical slots.
 - **2026-12-08** The progress check celebrates without inventing: a period that starts before your history shows "built from zero", a drop is described as a fact and a way back, and nothing shames a quiet month.

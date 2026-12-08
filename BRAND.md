@@ -56,6 +56,16 @@ a poster headline, so that one short sentence may be Barlow Condensed. The font 
 as an image can't load web fonts. Every card carries the wordmark and "free and local · see what's changing", and public
 copies are made from the demo athlete only.
 
+## Layout
+Every page follows the Library's rules (Design v3):
+
+- **One hero per page.** An ink surface carries the page's headline in Barlow Condensed, one line of context, and 3–4
+  headline numbers. The glow and the faint line art take the topic's colour: running is blue, strength orange,
+  breathwork teal, recovery violet, nutrition green, and hybrid blends blue into orange.
+- **Identity is colour plus a glyph.** A session always shows its sport badge, never a bare coloured dot.
+- **Short blocks, detail one click away.** Lead with the key prescription; warm-ups, methods and settings fold away.
+- **No empty boxes.** Draw a chart only when it has data, and say once, in words, what's missing.
+
 ## Motion
 Motion marks progress; it never decorates. Everyday motion is small: rings fill, meters grow, pages rise 8 px.
 
