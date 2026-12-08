@@ -306,3 +306,40 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .pips i { width: 14px; height: 6px; border-radius: 3px; background: var(--surface-3); }
 .pips i.on { background: var(--accent); }
 @media (max-width: 1150px) { .goal-row { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- plan / coach */
+.plan-hero { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) auto; gap: 24px; align-items: center; }
+.plan-hero .label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.plan-hero .name { font-size: 24px; font-weight: 750; letter-spacing: -0.02em; margin-top: 4px; }
+.plan-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.plan-stats > div { display: flex; gap: 10px; align-items: baseline; }
+.plan-stats b { font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-stats span { font-size: 13px; line-height: 1.35; }
+a.btn { text-decoration: none; display: inline-block; white-space: nowrap; }
+.notes { margin-top: 16px; border-left: 3px solid var(--warning); }
+.notes p { margin: 4px 0; }
+.week { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 16px; }
+.sess { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow);
+  border-top: 3px solid var(--surface-3); }
+.sess.hard { border-top-color: var(--accent); }
+.sess.easy { border-top-color: var(--seq-1); }
+.sess.off { background: transparent; box-shadow: none; }
+.sess.today { outline: 2px solid var(--accent); outline-offset: -1px; }
+.card .sess { box-shadow: none; }
+.sess .sh { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.sess .sd { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary); }
+.sess .sd .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sess .st { font-size: 16px; font-weight: 700; margin-top: 2px; }
+.sess .ki { color: var(--accent); margin-right: 7px; font-size: 12px; vertical-align: 1px; }
+.sess.off .ki, .sess.off .st { color: var(--text-secondary); }
+.sess .sm { text-align: right; font-size: 13px; white-space: nowrap; }
+.sess .sm b { display: block; font-size: 15px; }
+.sess .it { color: var(--text-secondary); }
+.sess ul { margin: 10px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.55; }
+.sess .why { margin-top: 10px; font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.kv:last-child { border-bottom: 0; }
+.fc { font-size: 13px; margin-top: 4px; }
+.card h2 a.more { float: right; font-size: 13.5px; font-weight: 500; }
+.rules { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 14px; }
+@media (max-width: 1150px) { .plan-hero { grid-template-columns: 1fr; } }

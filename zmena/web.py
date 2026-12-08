@@ -1,16 +1,16 @@
-"""Local dashboard: a small JSON API plus a static single-page app."""
+﻿"""Local dashboard: a small JSON API plus a static single-page app."""
 
 import threading
 import webbrowser
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import DATA_DIR, DB_PATH
 from . import science as sci
-from . import athlete, goals, insights, nutrition, trends
+from . import athlete, coach, goals, insights, nutrition, trends
 from . import settings as user_settings
 from .analytics import athlete_profile, current_vdot
 from .db import connect
@@ -138,6 +138,22 @@ async def import_nutrition_upload(file: UploadFile):
 @app.get("/api/athlete")
 def athlete_api():
     return athlete.athlete(db())
+
+
+@app.get("/api/plan")
+def plan_api():
+    return coach.plan(db())
+
+
+@app.get("/api/plan.ics")
+def plan_ics():
+    return Response(coach.plan_ics(coach.plan(db())), media_type="text/calendar",
+                    headers={"Content-Disposition": 'attachment; filename="zmena-plan.ics"'})
+
+
+@app.get("/api/report")
+def report_api():
+    return coach.weekly_report(db())
 
 
 @app.get("/api/settings")

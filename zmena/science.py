@@ -230,3 +230,23 @@ def e1rm(weight, reps):
     if not weight or not reps:
         return None
     return (epley_1rm(weight, reps) + brzycki_1rm(weight, reps)) / 2
+
+
+def load_for_reps(one_rm, reps, rir=2):
+    """Working weight for `reps` with `rir` reps in reserve: the inverse of e1rm at reps + rir
+    (RIR-based autoregulation, Zourdos et al. 2016). Rounded to 2.5 kg plates."""
+    r = reps + rir
+    w = (one_rm / (1 + r / 30) + one_rm * (37 - r) / 36) / 2
+    return round(w / 2.5) * 2.5
+
+
+def theil_sen(points):
+    """Robust slope (median of pairwise slopes) and intercept through (x, y) points."""
+    import statistics
+    slopes = [(y1 - y0) / (x1 - x0) for i, (x0, y0) in enumerate(points)
+              for x1, y1 in points[i + 1:] if x1 != x0]
+    if not slopes:
+        return None, None
+    m = statistics.median(slopes)
+    b = statistics.median(y - m * x for x, y in points)
+    return m, b

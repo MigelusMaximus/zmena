@@ -67,8 +67,16 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [ ] Progression alerts (stalled lifts, new e1RM PRs)
 - [ ] Strength axis uses labelled lifts from the app import: today 55% of sets are unlabelled, so the axis is marked "some data"
 
-### Sprint 3: "Coach mode"
-- [ ] Weekly plan suggestion from readiness, form and goals
+### Sprint 3: "Coach mode" (pulled forward; done 2026-12-08 except watch push)
+- [x] Rolling 7-day plan from focus, goal-shape gap, readiness, load and history: real prescriptions (weights from your e1RM at 2 RIR, Daniels paces, Friel HR zones)
+- [x] Placement search: never two hard days in a row (recent real sessions count), even spacing, long run at the weekend, key session first
+- [x] Safe progression: at most +1 training day and ~10% more time; holds steady when the load spike, readiness or recovery say so
+- [x] Plan page, "Today's plan" on Today, calendar export (.ics)
+- [x] Goal forecast ("at this rate: date"), robust Theil–Sen trend over 16 weeks, vs deadline
+- [x] Weekly report: days, hours and load vs 4-week average, shape changes, skills unlocked, PRs
+- [x] "Within reach" on Today: nearly unlocked skills and goal forecasts
+- [x] Fix: "Today/Yesterday" labels now use calendar days
+- [ ] Next: mark planned sessions done automatically by matching synced activities; swap/skip a session; A/B variation in repeated full-body days
 - [ ] **Push structured workouts to the watch** (write workout FIT files to `GARMIN/NewFiles`): no Garmin Connect needed
 - [ ] Goals (race date, target weight, lift targets) with progress tracking
 - [ ] Weekly report: what went well, what to change
@@ -87,3 +95,4 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** Athlete shape scores are percentiles where real population norms exist (VO₂max and VDOT vs Cooper Institute tables by age and sex) and anchored scales elsewhere (strength standards, WHO activity guideline). Every axis shows its reference and confidence; no axis is invented when data is missing.
 - **2026-12-08** Zmena is positioned for hybrid athletes; single-sport users get a focus mode instead of a different app. Hybrid weighting is equal across the six axes, because the hybrid goal is no weak link.
 - **2026-12-08** Skills are all-time achievements (they never go down); goals measure from where you started; the hexagon shows current state. Three time frames, three tools.
+- **2026-12-08** The coach is rule-based and explains every choice, not a black box: each rule maps to a cited principle, and each session says why it's there. ML can come later once we have outcome data.

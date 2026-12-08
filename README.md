@@ -46,6 +46,9 @@ The formulas and their sources are in [zmena/science.py](zmena/science.py):
 - best efforts at standard distances from second-by-second data
 - strength: volume, estimated 1RM (Epley/Brzycki), progression per exercise
 - a transparent readiness score from HRV, sleep, resting HR and training form
+- athlete shape: six 0–100 scores (engine, speed, strength, volume, consistency, recovery) on real population norms
+- goals with forecasts, 13 levelled skills, and focus modes (hybrid, running, strength)
+- coach: a rolling 7-day plan with weights and paces from your own data, a weekly report, and calendar export
 
 ## Layout
 

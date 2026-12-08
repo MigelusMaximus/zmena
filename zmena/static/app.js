@@ -29,8 +29,9 @@ const fmt = {
   km: (m, d = 2) => (isNum(m) && m > 0 ? `${fmt.n(m / 1000, d)} km` : "–"),
   date: (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }),
   dt: (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
-  rel(t) {
-    const days = Math.floor((Date.now() / 1000 - t) / 86400);
+  rel(t) { // calendar days, not 24-hour periods: last night's session is "Yesterday"
+    const day0 = (x) => { const d = new Date(x); d.setHours(0, 0, 0, 0); return d.getTime(); };
+    const days = Math.round((day0(Date.now()) - day0(t * 1000)) / 86400000);
     const time = new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
     if (days <= 0) return `Today, ${time}`;
     if (days === 1) return `Yesterday, ${time}`;
@@ -262,7 +263,7 @@ const V = {
 
 // ================================================================== router & theme
 const routes = { "": renderToday, today: renderToday, activities: renderActivities, activity: renderActivity,
-  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals };
+  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals, plan: renderPlan };
 async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
   document.querySelectorAll("nav a").forEach((a) =>
@@ -299,8 +300,20 @@ function activityRows(list) {
       <div class="s2">${a.distance_m > 100 ? fmt.hmin(a.moving_s) + " · " : ""}load ${fmt.n(a.load)}</div></div></div>`).join("")}</div>`;
 }
 
+function withinReach(g) { // skills closest to their next level, and your goals
+  const near = g.skills.filter((s) => s.next != null && s.value != null && s.progress >= 0.5)
+    .sort((a, b) => b.progress - a.progress).slice(0, 3);
+  const gap = (s) => s.unit === "time" ? `${fmt.n(Math.max(1, s.value - s.next))} s faster` : `${unitFmt(Math.abs(s.next - s.value), s.unit)} more`;
+  const skillRows = near.map((s) => `<div class="kv"><span><b>${esc(s.name)}</b> <span class="muted">→ Level ${s.level + 1}</span></span>
+    <span>${gap(s)}</span></div>`).join("");
+  const goalRows = g.goals.slice(0, 3).map((x) => `<div class="kv"><span><b>${esc(x.label.replace(" (est. 1RM)", ""))}</b> <span class="muted">${unitFmt(x.current, x.unit)} → ${unitFmt(x.target, x.unit)}</span></span>
+    <span>${x.done ? "Done" : isNum(x.progress) ? Math.round(x.progress * 100) + "%" : "–"}</span></div>${x.done ? "" : `<div class="fc small" style="margin:-4px 0 8px">${forecastText(x)}</div>`}`).join("");
+  return (skillRows ? `<h3 class="area-h" style="margin-top:0">Almost unlocked</h3>${skillRows}` : "") +
+    `<h3 class="area-h">Your goals</h3>` + (goalRows || `<p class="muted" style="margin:0">No goals yet. <a href="#/goals">Set one</a>.</p>`);
+}
+
 async function renderToday(app) {
-  const d = await api("/api/overview");
+  const [d, plan, gl] = await Promise.all([api("/api/overview"), api("/api/plan"), api("/api/goals")]);
   const L = d.load, r = d.readiness;
   const i = L.dates.length - 1, i28 = Math.max(0, i - 28);
   const ctlChange = L.ctl[i28] > 1 ? ((L.ctl[i] - L.ctl[i28]) / L.ctl[i28]) * 100 : null;
@@ -319,6 +332,15 @@ async function renderToday(app) {
         ${isNum(r.recovery_left_h) && r.recovery_left_h > 0 ? `<p class="muted" style="margin:-6px 0 14px">Garmin recovery time left: ${fmt.n(r.recovery_left_h)} h</p>` : ""}
         <div class="mini-bars">${mini}</div></div>
     </div></div>
+
+    <div class="grid g-2-1">
+      ${card(`Today's plan <a class="more" href="#/plan">See the week →</a>`, esc(plan.theme), sessionCard(plan.days[0]) +
+        (plan.days[0].kind === "rest" || plan.days[0].kind === "done" ? (() => {
+          const nx = plan.days.find((x) => x.kind !== "rest" && x.kind !== "done");
+          return nx ? `<p class="muted" style="margin:12px 0 0">Next: <b>${esc(nx.title)}</b> on ${esc(nx.weekday)}.</p>` : "";
+        })() : ""))}
+      ${card(`Within reach <a class="more" href="#/goals">Goals →</a>`, "", withinReach(gl))}
+    </div>
 
     ${section("What Zmena noticed", `${d.insights.length} findings`)}
     ${card("", "", insightList(d.insights, 6))}
@@ -942,7 +964,7 @@ const FOCUS = {
 const unitFmt = (v, u) => {
   if (!isNum(v)) return "–";
   return ({ time: () => fmt.dur(v), kg: () => `${fmt.n(v, v % 1 ? 1 : 0)} kg`, x: () => `${fmt.n(v, 2)}× BW`, km: () => `${fmt.n(v, 1)} km`,
-    vo2: () => fmt.n(v, 0), days: () => `${fmt.n(v, 1)} days/wk`, h: () => `${fmt.n(v, 1)} h/wk`, reps: () => `${fmt.n(v)} reps`,
+    vo2: () => fmt.n(v, 0), days: () => `${fmt.n(v, 1)} days/wk`, h: () => `${fmt.n(v, 1)} h/wk`, reps: () => `${fmt.n(v)} rep${v === 1 ? "" : "s"}`,
     weeks: () => `${fmt.n(v)} weeks`, count: () => fmt.n(v), level: () => fmt.n(v) })[u]();
 };
 const parseTarget = (s, unit) => { // "24:30" or "1:45:00" for times, plain numbers otherwise
@@ -954,6 +976,15 @@ const parseTarget = (s, unit) => { // "24:30" or "1:45:00" for times, plain numb
 const PACE = { on_track: ["good", "On track"], behind: ["warning", "Behind pace"], overdue: ["critical", "Past deadline"] };
 const AREA_NAMES = { hybrid: "Hybrid", running: "Running", strength: "Strength", engine: "Engine", consistency: "Consistency", recovery: "Recovery", volume: "Volume", body: "Body" };
 const post = (url, body, method = "POST") => fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+function forecastText(x) { // "at this rate" line for a goal
+  const f = x.forecast;
+  if (!f) return "";
+  if (!f.eta) return `<span class="muted">${esc(f.text)}</span>`;
+  const when = new Date(f.eta + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const tail = f.status === "ahead" ? `, <span class="delta-up">before your deadline</span>` : f.status === "late" ? `, <span class="delta-down">after your deadline</span>` : "";
+  return `At this rate: <b>${when}</b>${tail}`;
+}
 
 async function renderGoals(app) {
   const [g, a] = await Promise.all([api("/api/goals"), api("/api/athlete")]);
@@ -974,7 +1005,8 @@ async function renderGoals(app) {
         <div class="muted small">started at ${unitFmt(x.start, x.unit)}</div></div>
       <div><div class="meter"><span style="width:${(x.progress ?? 0) * 100}%"></span></div>
         <div class="muted small">${isNum(x.progress) ? Math.round(x.progress * 100) + "% of the way" : "no data yet"}${
-          x.pace && !x.done ? ` · ${x.pace.days_left >= 0 ? x.pace.days_left + " days left" : "deadline passed"}` : ""}</div></div>
+          x.pace && !x.done ? ` · ${x.pace.days_left >= 0 ? x.pace.days_left + " days left" : "deadline passed"}` : ""}</div>
+        ${forecastText(x) ? `<div class="fc">${forecastText(x)}</div>` : ""}</div>
       <div class="gs">${pace ? chip(pace[0], pace[1]) : ""}<button class="link-btn" data-del="${x.id}" type="button" aria-label="Remove goal">Remove</button></div>
     </div>`;
   };
@@ -1047,6 +1079,73 @@ async function renderGoals(app) {
     const r = await post("/api/goals", { metric: m, target, deadline: $("#gd").value || null });
     if (r.ok) route(); else $("#g-msg").textContent = (await r.json()).detail || "Could not add goal.";
   });
+}
+
+// ================================================================== Plan (coach mode)
+const KIND_ICON = { lower: "▲", upper: "▲", full: "▲", threshold: "◆", intervals: "◆", easy: "●", long: "●", zone2: "●", rest: "○", done: "✓" };
+const intensity = (s) => (s.kind === "rest" || s.kind === "done" ? "Recovery" : s.hard ? "Hard" : "Easy");
+
+function sessionCard(s, { compact = false } = {}) {
+  const isToday = s.date === new Date().toLocaleDateString("en-CA");
+  const day = isToday ? "Today" : `${s.weekday}`;
+  const off = s.kind === "rest" || s.kind === "done";
+  return `<div class="sess ${off ? "off" : s.hard ? "hard" : "easy"} ${isToday ? "today" : ""}">
+    <div class="sh"><div><div class="sd">${day} <span class="muted">${fmt.dshort(s.date)}</span></div>
+      <div class="st"><span class="ki" aria-hidden="true">${KIND_ICON[s.kind] || "●"}</span>${esc(s.title)}</div></div>
+      <div class="sm">${s.minutes ? `<b>${s.minutes} min</b>` : ""}<span class="it">${intensity(s)}</span></div></div>
+    ${compact && off ? "" : `<ul>${s.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
+    ${compact ? "" : `<div class="why">${esc(s.why)}</div>`}
+  </div>`;
+}
+
+function reportBlock(r) {
+  const vs = (a, b, unit = "") => b ? `<span class="${a >= b ? "delta-up" : "delta-down"}">${a >= b ? "▲" : "▼"} ${fmt.n(Math.abs(a - b), unit === "h" ? 1 : 0)}${unit ? " " + unit : ""}</span> vs your 4-week average` : "";
+  return `<p class="advice" style="margin:0 0 16px">${esc(r.verdict)}</p>
+    <div class="grid g4" style="margin-bottom:16px">
+      ${tile("Training days", r.days, `${r.sessions} sessions${r.breathwork ? ` + ${r.breathwork} breathwork` : ""}`)}
+      ${tile("Training time", fmt.n(r.hours, 1) + "<small> h</small>", vs(r.hours, r.hours_avg, "h"))}
+      ${tile(term("load", "Training load"), fmt.n(r.load), vs(r.load, r.load_avg))}
+      ${tile("New records", r.prs.length + r.unlocked.length, r.unlocked.length ? `${r.unlocked.length} skill level${r.unlocked.length > 1 ? "s" : ""} unlocked` : "")}
+    </div>
+    <div class="grid g3">
+      <div><h3 class="area-h" style="margin-top:0">Shape changes</h3>${r.shape_changes.length ? r.shape_changes.map((c) =>
+        `<div class="kv"><span>${esc(c.label)}</span><span>${c.from} → <b>${c.to}</b> <span class="${c.change > 0 ? "delta-up" : "delta-down"}">${fmt.signed(c.change)}</span></span></div>`).join("") : `<p class="muted">No changes.</p>`}</div>
+      <div><h3 class="area-h" style="margin-top:0">Skills unlocked</h3>${r.unlocked.length ? r.unlocked.map((u) =>
+        `<div class="kv"><span>${esc(u.name)}</span><b>Level ${u.level}</b></div>`).join("") : `<p class="muted">None this week.</p>`}</div>
+      <div><h3 class="area-h" style="margin-top:0">Personal records</h3>${r.prs.length ? r.prs.map((p) =>
+        `<div class="kv"><span>${esc(p.what)}</span><b>${p.time_s ? fmt.dur(p.time_s) : fmt.n(p.kg, 1) + " kg"}</b></div>`).join("") : `<p class="muted">None this week.</p>`}</div>
+    </div>`;
+}
+
+async function renderPlan(app) {
+  const [p, r] = await Promise.all([api("/api/plan"), api("/api/report")]);
+  const pc = p.paces;
+  app.innerHTML = `
+    ${head("Your week", "A rolling 7-day plan built from your focus, your goals and how recovered you are. It updates every time you sync.")}
+    <div class="card plan-hero">
+      <div><div class="label">This week's theme</div><div class="name">${esc(p.theme)}</div><p class="muted" style="margin:4px 0 0">${esc(p.reason)}</p></div>
+      <div class="plan-stats">
+        <div><b>${p.training_days}</b><span>training days<br><span class="muted">you averaged ${fmt.n(p.recent_days, 1)}</span></span></div>
+        <div><b>${fmt.n(p.planned_min / 60, 1)} h</b><span>planned<br><span class="muted">you averaged ${fmt.n(p.recent_min / 60, 1)} h</span></span></div>
+        <div><b>${p.readiness ?? "–"}</b><span>${term("readiness")}<br><span class="muted">today</span></span></div>
+      </div>
+      <a class="btn" href="/api/plan.ics" download>Add to calendar</a>
+    </div>
+    ${p.notes.length ? `<div class="card notes">${p.notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : ""}
+    ${p.hold ? `<div class="card notes"><p>Holding the load steady this week: recovery or the load spike says you shouldn't add more yet.</p></div>` : ""}
+    <div class="week">${p.days.map((s) => sessionCard(s)).join("")}</div>
+
+    ${section("Last week", `${fmt.dshort(r.week_start)} – ${fmt.dshort(r.week_end)}`)}
+    ${card("", "", reportBlock(r))}
+
+    ${section("How this plan is built")}
+    <div class="grid g2">
+      ${card("Your numbers", "", `<div class="verdicts">
+        ${pc ? verdictRow("Easy pace", `${fmt.pace(pc.easy[0])}–${fmt.pace(pc.easy[1])} /km`) + verdictRow("Threshold pace", fmt.pace(pc.threshold) + " /km") + verdictRow("Interval pace", fmt.pace(pc.interval) + " /km") : ""}
+        ${Object.entries({ squat: "Squat", bench_press: "Bench press", deadlift: "Deadlift" }).map(([k, n]) => verdictRow(`${n} (est. 1RM)`, p.e1rm[k] ? fmt.n(p.e1rm[k], 1) + " kg" : "not enough data")).join("")}
+      </div>`)}
+      ${card("Rules", "", `<ul class="rules">${p.principles.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
+    </div>`;
 }
 
 // focus mode reorders the nav: your main sport first

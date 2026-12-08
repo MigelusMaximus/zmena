@@ -1,4 +1,4 @@
-"""Goals (targets you set) and skills (levelled benchmarks unlocked from your data).
+﻿"""Goals (targets you set) and skills (levelled benchmarks unlocked from your data).
 
 Goals measure progress from where you were when you set them to the target, and, if a deadline is
 set, whether you are on pace. Skills are all-time achievements, so they never go down: they are the
@@ -93,6 +93,71 @@ def _reached(metric, value, start, target):
     return value <= target if lower else value >= target
 
 
+def series(conn, metric, ctx, weeks=16):
+    """(unix time, value) history of a metric over the last `weeks`, for trend fitting."""
+    now = time.time()
+    t0 = now - weeks * 7 * DAY
+    if metric in RACES:  # rolling best of the previous 120 days, sampled weekly
+        dist = RACES[metric][0]
+        pts = []
+        for w in range(weeks, -1, -1):
+            t = now - w * 7 * DAY
+            v = conn.execute("SELECT MIN(b.time_s) FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
+                             "WHERE abs(b.distance_m-?)<0.5 AND a.start_time_t BETWEEN ? AND ?", (dist, t - 120 * DAY, t)).fetchone()[0]
+            if v:
+                pts.append((t, v))
+        return pts
+    if metric.startswith("lift_"):
+        rows = conn.execute("SELECT a.start_time_t, s.weight_kg, s.reps FROM sets s JOIN activities a ON a.id=s.activity_id "
+                            "WHERE s.exercise=? AND s.set_type='active' AND s.reps BETWEEN 1 AND 12 AND s.weight_kg > 0 "
+                            "AND a.start_time_t >= ?", (metric[5:], t0)).fetchall()
+        by = {}
+        for t, w, r in rows:
+            by.setdefault(t, []).append(sci.e1rm(w, r))
+        return sorted((t, max(v)) for t, v in by.items() if len(v) >= 2)
+    if metric == "vo2max":
+        return [tuple(r) for r in conn.execute("SELECT start_time_t, vo2max FROM activities WHERE vo2max IS NOT NULL "
+                                               "AND start_time_t >= ? ORDER BY start_time_t", (t0,))]
+    if metric in ("train_days", "weekly_hours"):
+        pts = []
+        for w in range(weeks - 1, -1, -1):
+            t1 = now - w * 7 * DAY
+            if metric == "train_days":
+                v = len(_training_days(conn, t1 - 7 * DAY, t1))
+            else:
+                v = (conn.execute("SELECT SUM(COALESCE(moving_s, elapsed_s)) FROM activities WHERE start_time_t BETWEEN ? AND ? "
+                                  "AND COALESCE(sub_sport,'') != 'breathing'", (t1 - 7 * DAY, t1)).fetchone()[0] or 0) / 3600
+            pts.append((t1, v))
+        return pts
+    if metric == "body_weight":
+        return [(datetime.fromisoformat(d).timestamp(), v) for d, v in conn.execute(
+            "SELECT date, COALESCE(trend_weight_kg, weight_kg) FROM body WHERE date >= ? AND "
+            "COALESCE(trend_weight_kg, weight_kg) IS NOT NULL ORDER BY date", (date.fromtimestamp(t0).isoformat(),))]
+    return []
+
+
+def forecast(conn, g, value, ctx):
+    """When the goal is reached at the current rate (Theil-Sen trend over the last 16 weeks)."""
+    pts = series(conn, g["metric"], ctx)
+    if len(pts) < 4 or pts[-1][0] - pts[0][0] < 21 * DAY or value is None:
+        return {"status": "not_enough_data", "text": "Not enough history yet to forecast."}
+    slope, _ = sci.theil_sen([(t / DAY, v) for t, v in pts])  # units per day
+    unit = METRICS[g["metric"]]["unit"]
+    need = g["target"] - value
+    per_week = slope * 7
+    if slope == 0 or need / slope < 0:
+        return {"status": "flat", "per_week": per_week,
+                "text": "Your trend is flat or moving away from this goal right now."}
+    days = need / slope
+    if days > 730:
+        return {"status": "slow", "per_week": per_week, "text": "At the current rate this takes more than two years."}
+    eta = date.today() + timedelta(days=round(days))
+    status = "eta"
+    if g.get("deadline"):
+        status = "ahead" if eta <= date.fromisoformat(g["deadline"]) else "late"
+    return {"status": status, "eta": eta.isoformat(), "per_week": per_week, "unit": unit}
+
+
 def goal_status(conn, g, ctx):
     value, source = current(conn, g["metric"], ctx)
     start, target = g["start"], g["target"]
@@ -112,7 +177,8 @@ def goal_status(conn, g, ctx):
         pace = {"expected": round(expected, 2), "days_left": days_left,
                 "status": "overdue" if days_left < 0 else "on_track" if progress >= expected - 0.1 else "behind"}
     return {**g, **METRICS[g["metric"]], "current": value, "source": source,
-            "progress": None if progress is None else round(progress, 3), "done": done, "pace": pace}
+            "progress": None if progress is None else round(progress, 3), "done": done, "pace": pace,
+            "forecast": None if done else forecast(conn, g, value, ctx)}
 
 
 def add_goal(conn, metric, target, deadline=None):
@@ -144,34 +210,38 @@ def remove_goal(goal_id):
 LEVEL_NAMES = ["Locked", "Level 1", "Level 2", "Level 3", "Level 4"]
 
 
-def _all_time(conn, ctx):
+def _all_time(conn, ctx, t=None):
+    """Everything the skills need, using only activities up to time t (default: now)."""
+    t = t or time.time()
     bw = ctx["weight_kg"]
-    best = lambda d: conn.execute("SELECT MIN(time_s) FROM best_efforts WHERE abs(distance_m - ?) < 0.5", (d,)).fetchone()[0]
-    e1 = {k: lift_e1rm(conn, k, 0, time.time(), bw) for k in LIFTS}
+    q = lambda sql, *a: conn.execute(sql, (*a, t)).fetchone()[0]
+    best = lambda d: q("SELECT MIN(b.time_s) FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
+                       "WHERE abs(b.distance_m - ?) < 0.5 AND a.start_time_t <= ?", d)
+    e1 = {k: lift_e1rm(conn, k, 0, t, bw) for k in LIFTS}
     ratio = {k: (v / bw if v and bw else None) for k, v in e1.items()}
-    pull = conn.execute("SELECT MAX(reps) FROM sets WHERE exercise='pull_up' AND set_type='active' "
-                        "AND reps BETWEEN 1 AND 50").fetchone()[0]
-    longest = conn.execute("SELECT MAX(distance_m) FROM activities WHERE sport='running'").fetchone()[0]
-    vo2 = conn.execute("SELECT MAX(vo2max) FROM activities").fetchone()[0]
-    sessions = conn.execute("SELECT COUNT(*) FROM activities WHERE COALESCE(sub_sport,'') != 'breathing'").fetchone()[0]
-    breath = conn.execute("SELECT COUNT(*) FROM activities WHERE sub_sport = 'breathing'").fetchone()[0]
+    pull = q("SELECT MAX(s.reps) FROM sets s JOIN activities a ON a.id=s.activity_id WHERE s.exercise='pull_up' "
+             "AND s.set_type='active' AND s.reps BETWEEN 1 AND 50 AND a.start_time_t <= ?")
+    longest = q("SELECT MAX(distance_m) FROM activities WHERE sport='running' AND start_time_t <= ?")
+    vo2 = q("SELECT MAX(vo2max) FROM activities WHERE start_time_t <= ?")
+    sessions = q("SELECT COUNT(*) FROM activities WHERE COALESCE(sub_sport,'') != 'breathing' AND start_time_t <= ?")
+    breath = q("SELECT COUNT(*) FROM activities WHERE sub_sport = 'breathing' AND start_time_t <= ?")
     # longest run of consecutive Mon-Sun weeks with >= 3 training days
     first = conn.execute("SELECT MIN(start_time_t) FROM activities").fetchone()[0]
+    end = datetime.fromtimestamp(t).date()
     streak = best_streak = 0
-    if first:
-        days = _training_days(conn, 0, time.time())
+    if first and first <= t:
+        days = _training_days(conn, 0, t)
         d = datetime.fromtimestamp(first).date()
         monday = d - timedelta(days=d.weekday())
-        while monday <= date.today():
+        while monday <= end:
             n = sum((monday + timedelta(days=i)) in days for i in range(7))
-            streak = streak + 1 if n >= 3 else (streak if monday + timedelta(days=6) >= date.today() else 0)
+            streak = streak + 1 if n >= 3 else (streak if monday + timedelta(days=6) >= end else 0)
             best_streak = max(best_streak, streak)
             monday += timedelta(days=7)
     total = sum(v for v in e1.values() if v) if all(e1.values()) else None
     return {"5k": best(5000), "10k": best(10000), "longest_km": (longest or 0) / 1000, "vo2": vo2,
             "bench": ratio["bench_press"], "squat": ratio["squat"], "deadlift": ratio["deadlift"],
             "total": total, "pullups": pull, "sessions": sessions, "breath": breath, "streak": best_streak}
-
 
 # id, area, name, what it means, data key, thresholds (level 1-4), unit, lower is better
 SKILLS = [
@@ -215,9 +285,9 @@ def _progress(v, th, lower, level):
     return max(0.0, min(1.0, p))
 
 
-def skills(conn, mode="hybrid", ctx=None):
+def skills(conn, mode="hybrid", ctx=None, t=None):
     ctx = ctx or _ctx(conn)
-    d = _all_time(conn, ctx)
+    d = _all_time(conn, ctx, t)
     out = []
     for sid, area, name, desc, key, th, unit, lower in SKILLS:
         if sid == "hybrid":
