@@ -10,6 +10,8 @@ Zmena reads the raw FIT files from your watch and turns them into one answer eac
 - **Lifting counts.** Heart rate can't see strength training, so Zmena uses how hard the session felt (session RPE).
 - **Progress check.** Your last 4 weeks, 12 weeks, 6 months or year as a short animated story: days, hours, records, your shape morphing from then to now. Every number is one the rest of the app agrees with.
 - **A library you can check.** Free videos and papers on lifting, running, recovery and breathing. Each one is graded by the evidence behind it, cites its studies, and says when we couldn't verify something. Zmena's own coaching rules are graded the same way. Video previews are fetched once by your own Zmena server and cached locally, so your browser never talks to YouTube, and you can switch them off.
+- **Recovery, the last 1%.** Log sauna, cold water, stretching, massage and slow breathing in two taps; watch yoga and breathwork count automatically. Each practice shows its evidence grade, dose and timing, and the plan knows your habits (no cold plunge after lifting if you're building muscle).
+- **Maps for runners and orienteers.** Street, topographic and satellite maps; the route coloured by pace or heart rate; a map cursor that follows the charts. Orienteering runs show the course in IOF style, with each leg's route efficiency and the legs that cost you time.
 - **Charts you can dig into.** Time ranges, show or hide series, a table view, CSV export, full screen, and click a run to open it.
 
 Your data stays in `data/` on your computer.
@@ -19,6 +21,10 @@ Your data stays in `data/` on your computer.
 | [![Today: the session, why, and readiness](docs/img/today.png)](docs/img/today.png) | [![Plan: 7 days with real weights and paces](docs/img/plan.png)](docs/img/plan.png) | [![Athlete shape: six scores against a goal](docs/img/shape.png)](docs/img/shape.png) |
 
 <sub>All screenshots show the built-in demo athlete (`python -m zmena demo`), never a real person's data.</sub>
+
+| Recovery practices | Orienteering course |
+|---|---|
+| [![Recovery: log a sauna or cold plunge, minutes per week, and timing advice with its evidence grade](docs/img/recovery.png)](docs/img/recovery.png) | [![Orienteering: controls in IOF style over a topographic map, with the route run](docs/img/orienteering.png)](docs/img/orienteering.png) |
 
 **Share what's changing.** One click turns your shape or your week into a 1200×630 card. It's drawn in your browser and nothing is uploaded.
 
@@ -90,7 +96,8 @@ The formulas and their sources are in [zmena/science.py](zmena/science.py):
 ## Layout
 
 `zmena/garmin_mtp.py` handles the USB (MTP) sync · `parser.py` and `health.py` decode FIT files · `db.py` holds the SQLite schema ·
-`analytics.py` and `trends.py` compute the metrics · `progress.py` builds the progress check · `library.json` is the
+`analytics.py` and `trends.py` compute the metrics · `progress.py` builds the progress check · `recovery.py` keeps the
+recovery log · `orienteering.py` turns laps into legs · `library.json` is the
 Library catalogue (edit it, then run `check-library`) · `web.py` and `static/` are the dashboard.
 The database is derived entirely from the archived originals in `data/fit/`, so `rebuild` is always safe.
 

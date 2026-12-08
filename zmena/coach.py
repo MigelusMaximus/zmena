@@ -341,6 +341,22 @@ def skip_deload():
     return d
 
 
+RECOVERY_IDEA = {"sauna": "sauna, 15–20 min, and drink to replace the sweat", "mobility": "10–15 min mobility or yoga",
+                 "soft_tissue": "5–10 min foam rolling"}
+
+
+def _recovery_habits(conn, today):
+    """Recovery practices you've used at least twice in 4 weeks (your log and the watch), so the plan suggests yours."""
+    from . import recovery
+    since = (today - timedelta(days=28)).isoformat()
+    n = {}
+    for e in recovery.log_entries(since):
+        n[e["kind"]] = n.get(e["kind"], 0) + 1
+    for _, k, _, _ in recovery.watch_sessions(conn, since):
+        n[k] = n.get(k, 0) + 1
+    return {k for k, c in n.items() if c >= 2}
+
+
 def plan(conn):
     st = _state(conn)
     s_all = user_settings.load()
@@ -448,6 +464,7 @@ def plan(conn):
         m = missed[-1]
         notes.append(f"You missed “{m['planned']['title']}” on {WEEKDAYS[date.fromisoformat(m['date']).weekday()]}. "
                      "No need to make it up: the plan below already accounts for it.")
+    habits = _recovery_habits(conn, today)
     out_days = []
     for d in days:
         s = schedule.get(d)
@@ -461,8 +478,11 @@ def plan(conn):
                      "steps": ["Optional: 10 min breathwork or an easy walk this evening"], "why": "Recovery is part of the plan."}
         elif s:
             entry = s
+            if "cold" in habits and s["kind"] in STRENGTH_KINDS:  # Roberts et al. 2015: regular cold after lifting blunts gains
+                entry = {**s, "steps": s["steps"] + ["Finish without the cold plunge if muscle is the goal: save it for a run or rest day"]}
         else:
-            steps = ["Walk 20–30 min", "Optional: 10 min breathwork or mobility"]
+            extra = [f"Optional: {RECOVERY_IDEA[k]}" for k in ("sauna", "mobility", "soft_tissue") if k in habits]
+            steps = ["Walk 20–30 min"] + (extra[:2] or ["Optional: 10 min breathwork or mobility"])
             nxt = schedule.get(d + timedelta(days=1))
             if pr in ("speed", "engine") and st["focus"] != "strength" and not starter and not (nxt and nxt["hard"]):
                 steps.append("Optional: 20–30 min very easy jog. Extra easy running is the cheapest way to build your engine")

@@ -54,6 +54,16 @@ def load():
             "topics": d["topics"], "items": items, "zmena_rules": rules}
 
 
+def practices():
+    """Recovery practices with their evidence resolved: the order-of-impact note and one card per practice."""
+    d = _raw()
+    src = {k: {**v, "url": source_url(v)} for k, v in d["sources"].items()}
+    rp = d.get("recovery_practices", {"order": "", "items": []})
+    items = [{**p, "grade_label": d["grades"][p["grade"]]["label"],
+              "sources": [{"id": k, **src[k]} for k in p["sources"]]} for p in rp["items"]]
+    return {"order": rp["order"], "items": items, "grades": d["grades"]}
+
+
 def validate(d=None):
     """Problems with the catalogue, as readable strings. Empty means it's consistent."""
     d = d if d is not None else _raw()
@@ -109,6 +119,28 @@ def validate(d=None):
             used.add(s)
         if r.get("grade") in ("limited", "mixed", "practice") and not r.get("note"):
             out.append(f"rule '{r.get('rule')}': graded {r.get('grade')} needs a note")
+    rp = d.get("recovery_practices", {"order": "", "items": []})
+    if not rp.get("order"):
+        out.append("recovery practices: missing the order-of-impact note")
+    kinds = set()
+    for p in rp.get("items", []):
+        k = p.get("kind", "?")
+        if k in kinds:
+            out.append(f"practice {k}: duplicate kind")
+        kinds.add(k)
+        for f in ("name", "claim", "dose", "timing", "grade"):
+            if not p.get(f):
+                out.append(f"practice {k}: missing {f}")
+        if p.get("grade") not in grades:
+            out.append(f"practice {k}: unknown grade {p.get('grade')}")
+        for s in p.get("sources", []):
+            if s not in sources:
+                out.append(f"practice {k}: unknown source {s}")
+            used.add(s)
+        if p.get("grade") != "practice" and not p.get("sources"):
+            out.append(f"practice {k}: graded {p.get('grade')} but cites no study")
+        if p.get("grade") != "strong" and not p.get("caveat"):
+            out.append(f"practice {k}: graded {p.get('grade')} needs a caveat saying what is uncertain")
     for k in sources:
         if k not in used:
             out.append(f"source {k}: never cited")

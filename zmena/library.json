@@ -52,7 +52,16 @@
     "roos2023":      {"cite": "Roos 2023, University of Pretoria (scoping review, thesis)", "url": "https://repository.up.ac.za/items/25beb1fb-f1a1-4969-885d-ca627b4b93d0", "type": "scoping review", "finding": "Reviewed 18 TRE studies with widely varying and often weak designs, and called the results preliminary. Not peer-reviewed."},
     "liu2022":       {"cite": "Liu et al. 2022, New England Journal of Medicine", "doi": "10.1056/NEJMoa2114833", "type": "randomised trial", "finding": "139 people with obesity, 12 months, same calorie target: eating within an 8-hour window gave no significantly greater weight or fat loss than calorie restriction alone."},
     "fernandes2025": {"cite": "Fernandes-Alves et al. 2025, Nutrition Reviews", "doi": "10.1093/nutrit/nuaf053", "type": "meta-analysis", "finding": "30 trials: time-restricted eating lost about 1.5 kg more than controls even when calories were meant to be equal. In free-living studies, equal calories are hard to guarantee."},
-    "guzey2019":     {"cite": "Guzey 2019, independent fact-check (not peer-reviewed)", "url": "https://guzey.com/books/why-we-sleep/", "type": "critique", "finding": "A detailed fact-check arguing that the book 'Why We Sleep' exaggerates and misstates several findings. Discussed by statisticians and on BBC radio."}
+    "guzey2019":     {"cite": "Guzey 2019, independent fact-check (not peer-reviewed)", "url": "https://guzey.com/books/why-we-sleep/", "type": "critique", "finding": "A detailed fact-check arguing that the book 'Why We Sleep' exaggerates and misstates several findings. Discussed by statisticians and on BBC radio."},
+    "laukkanen2015": {"cite": "Laukkanen et al. 2015, JAMA Internal Medicine", "doi": "10.1001/jamainternmed.2014.8187", "type": "observational cohort", "finding": "2,315 middle-aged Finnish men followed for about 20 years: those who used a sauna more often had fewer fatal heart events. It shows an association, not cause and effect."},
+    "scoon2007":     {"cite": "Scoon et al. 2007, Journal of Science and Medicine in Sport", "doi": "10.1016/j.jsams.2006.06.009", "type": "controlled trial", "finding": "6 male runners: about 30 minutes of sauna after training, 3 weeks, raised run time to exhaustion by about 32% and increased plasma volume."},
+    "machado2016":   {"cite": "Machado et al. 2016, Sports Medicine", "doi": "10.1007/s40279-015-0431-7", "type": "meta-analysis", "finding": "Cold water immersion reduced muscle soreness after exercise compared with passive recovery. Water at about 11 to 15 °C for 11 to 15 minutes gave the best results."},
+    "afonso2021":    {"cite": "Afonso et al. 2021, Frontiers in Physiology", "doi": "10.3389/fphys.2021.677581", "type": "meta-analysis", "finding": "Stretching after exercise did not speed the recovery of strength, range of motion or soreness compared with passive recovery."},
+    "behm2016":      {"cite": "Behm et al. 2016, Applied Physiology, Nutrition, and Metabolism", "doi": "10.1139/apnm-2015-0235", "type": "systematic review", "finding": "A single bout of stretching increases range of motion. Long static holds (over 60 seconds) just before effort can cost a little strength and power; short holds inside a dynamic warm-up have trivial effects."},
+    "dupuy2018":     {"cite": "Dupuy et al. 2018, Frontiers in Physiology", "doi": "10.3389/fphys.2018.00403", "type": "meta-analysis", "finding": "Of the recovery methods compared, massage was the most effective for reducing muscle soreness and perceived fatigue after exercise."},
+    "wiewelhove2019":{"cite": "Wiewelhove et al. 2019, Frontiers in Physiology", "doi": "10.3389/fphys.2019.00376", "type": "meta-analysis", "finding": "Foam rolling had small effects: slightly better sprint and flexibility when used before exercise, and less perceived pain afterwards."},
+    "herbert2011":   {"cite": "Herbert et al. 2011, Cochrane Database of Systematic Reviews", "doi": "10.1002/14651858.CD004577.pub3", "type": "systematic review", "finding": "Stretching before or after exercise gave very small reductions in muscle soreness over the following week, too small to matter for most people."},
+    "bieuzen2013":   {"cite": "Bieuzen et al. 2013, PLOS ONE", "doi": "10.1371/journal.pone.0062356", "type": "meta-analysis", "finding": "Contrast water therapy (alternating hot and cold) reduced soreness and perceived fatigue more than passive recovery, with no clear difference from other active methods."}
   },
   "items": [
     {"id": "st-volume", "topic": "strength", "kind": "video", "youtube": "qwv3JqOUqWs", "channel": "Jeff Nippard", "title": "How Much Training Volume Do You Really Need?", "creator": "Jeff Nippard", "level": "beginner",
@@ -141,5 +150,77 @@
     {"rule": "A load-spike warning when this week is well above your usual (acute:chronic ratio)", "grade": "mixed", "sources": ["impellizzeri2020"], "note": "The ratio is criticised as an injury predictor. Zmena uses it only as one of several fatigue signals, never to predict injury."},
     {"rule": "A lighter deload week after 5 build weeks, or after 3 when fatigue signs stack up", "grade": "limited", "sources": ["coleman2024", "rogerson2024"], "note": "Common practice, weak evidence: the only trial found no benefit. You can always skip a deload."},
     {"rule": "Running paces from your best efforts (VDOT tables)", "grade": "practice", "sources": [], "note": "Jack Daniels' tables are the standard in coaching. Treat the paces as a starting point and adjust by feel."}
-  ]
+  ],
+  "recovery_practices": {
+    "order": "Sleep and food do more for recovery than anything on this list. Get 7 to 9 hours and enough protein and carbohydrate first; the practices below are the last 1%.",
+    "items": [
+      {
+        "kind": "sauna",
+        "name": "Sauna",
+        "grade": "limited",
+        "sources": [
+          "scoon2007",
+          "laukkanen2015"
+        ],
+        "claim": "Regular sauna is linked to a healthier heart, and in one small trial sauna after runs improved endurance.",
+        "caveat": "The heart link is observational. The endurance trial had 6 runners. Nothing shows sauna speeds recovery from a hard session.",
+        "dose": "15 to 30 min, 2 to 4 times a week",
+        "timing": "After an easy session or on a rest day. Drink to replace the sweat."
+      },
+      {
+        "kind": "cold",
+        "name": "Cold water",
+        "grade": "moderate",
+        "sources": [
+          "machado2016",
+          "bieuzen2013",
+          "roberts2015"
+        ],
+        "claim": "Cold water eases soreness for a day or two after hard efforts.",
+        "caveat": "Feeling less sore isn't the same as adapting faster. Taken after every lifting session, cold water reduced gains in muscle and strength.",
+        "dose": "10 to 15 min at 11 to 15 °C",
+        "timing": "After races, hard runs or back-to-back competition days. Not after lifting if muscle is the goal."
+      },
+      {
+        "kind": "mobility",
+        "name": "Stretching & mobility",
+        "grade": "moderate",
+        "sources": [
+          "behm2016",
+          "afonso2021",
+          "herbert2011"
+        ],
+        "claim": "Stretching increases range of motion. It doesn't speed recovery or prevent soreness.",
+        "caveat": "Range of motion improves reliably; the recovery claims don't hold up. Long static holds right before a sprint or heavy lift can cost a little power.",
+        "dose": "30 to 60 s per stretch, 10 to 15 min",
+        "timing": "Any time, or as yoga. Before hard efforts, keep holds short and dynamic."
+      },
+      {
+        "kind": "soft_tissue",
+        "name": "Massage & foam rolling",
+        "grade": "moderate",
+        "sources": [
+          "dupuy2018",
+          "wiewelhove2019"
+        ],
+        "claim": "Massage reduces soreness and the feeling of fatigue. Foam rolling helps a little, mostly how you feel.",
+        "caveat": "The effects are small and short-lived, and most studies are small. It helps you feel ready; there's no sign it makes you adapt faster.",
+        "dose": "5 to 10 min of rolling, or a massage",
+        "timing": "After hard sessions or on the day after."
+      },
+      {
+        "kind": "breathwork",
+        "name": "Slow breathing",
+        "grade": "moderate",
+        "sources": [
+          "laborde2022",
+          "balban2023"
+        ],
+        "claim": "Slow breathing, around 6 breaths a minute, raises heart rate variability while you do it and after a few weeks of practice.",
+        "caveat": "It's clear the nervous system responds; it's not shown that this improves training recovery itself. The mood trial was in healthy students.",
+        "dose": "5 to 10 min a day",
+        "timing": "Before bed, or after training to wind down."
+      }
+    ]
+  }
 }

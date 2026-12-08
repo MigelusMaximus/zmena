@@ -1,6 +1,7 @@
 ﻿"""Local dashboard: a small JSON API plus a static single-page app."""
 
 import contextvars
+from datetime import date, timedelta
 import threading
 import time
 import webbrowser
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import DATA_DIR, DB_PATH
 from . import science as sci
-from . import athlete, coach, goals, insights, library, nutrition, progress, trends
+from . import athlete, coach, goals, insights, library, nutrition, orienteering, progress, recovery, trends
 from . import settings as user_settings
 from .analytics import analyze_activity, athlete_profile, current_vdot, session_rpe
 from .db import connect
@@ -63,6 +64,8 @@ def use_data_dir(folder: Path):
     user_settings.PATH, user_settings.RPE_PATH = folder / "settings.json", folder / "rpe.json"
     coach.PLANS_PATH = folder / "plans.json"
     library.THUMBS = folder / "cache" / "thumbs"
+    recovery.LOG_PATH = folder / "recovery_log.json"
+    orienteering.TAGS_PATH = folder / "activity_tags.json"
 
 
 def _rpe_prompt(conn):
@@ -107,7 +110,9 @@ def activities():
         "a.avg_speed, a.avg_hr, a.ascent_m, a.calories, a.aerobic_te, a.anaerobic_te, a.garmin_load, "
         "m.load, m.trimp, m.vdot, m.volume_kg FROM activities a "
         "LEFT JOIN activity_metrics m ON m.activity_id=a.id ORDER BY a.start_time_t DESC").fetchall()
-    return [dict(r) for r in rows]
+    o = orienteering.tagged()
+    hashes = {r["id"]: r["file_hash"] for r in db().execute("SELECT id, file_hash FROM activities")} if o else {}
+    return [{**dict(r), "orienteering": hashes.get(r["id"]) in o} for r in rows]
 
 
 def _downsample(rows, target=1200):
@@ -127,19 +132,30 @@ def activity(aid: int):
             "vert_osc_mm", "stance_ms", "step_len_mm", "resp", "stress"]
     sampled = _downsample(recs)
     streams = {c: [r[c] for r in sampled] for c in cols}
-    track = [[r["lat"], r["lon"]] for r in _downsample(recs, 3000) if r["lat"] is not None]
+    t0 = a["start_time_t"]
+    # the map's route: position plus what the colouring and the chart cursor need
+    route = [[r["lat"], r["lon"], r["t"] - t0, r["distance_m"], r["speed"], r["hr"]]
+             for r in _downsample(recs, 3000) if r["lat"] is not None]
+    track = [p[:2] for p in route]
+    laps = [dict(r) for r in conn.execute("SELECT * FROM laps WHERE activity_id=? ORDER BY idx", (aid,))]
     profile = athlete_profile(conn)
     rpe, rpe_source = session_rpe(a)
+    tags = orienteering.tags_for(a["file_hash"])
+    is_o = tags.get("orienteering") is True
     return {
         "activity": dict(a),
         "rpe": rpe, "rpe_source": rpe_source,
         "metrics": dict(m) if m else {},
-        "laps": [dict(r) for r in conn.execute("SELECT * FROM laps WHERE activity_id=? ORDER BY idx", (aid,))],
+        "laps": laps,
         "sets": [dict(r) for r in conn.execute("SELECT * FROM sets WHERE activity_id=? ORDER BY idx", (aid,))],
         "best_efforts": [dict(r) for r in conn.execute(
             "SELECT * FROM best_efforts WHERE activity_id=? ORDER BY distance_m", (aid,))],
         "streams": streams,
         "track": track,
+        "route": route,
+        "tags": tags,
+        "suggest_orienteering": "orienteering" not in tags and orienteering.looks_like_orienteering(a["sport"], laps, bool(track)),
+        "course": orienteering.legs(recs, laps, t0) if is_o else None,
         "zones": sci.friel_run_zones(profile["lthr"]),
         "profile": profile,
         "date": local_date(a["start_time_t"]),
@@ -165,6 +181,46 @@ def activity_rpe(aid: int, body: dict = Body(...)):
     full = conn.execute("SELECT * FROM activities WHERE id=?", (aid,)).fetchone()
     rpe, src = session_rpe(full)
     return {"rpe": rpe, "rpe_source": src, "load": load}
+
+
+@app.post("/api/activity/{aid}/tags")
+def activity_tags(aid: int, body: dict = Body(...)):
+    """Mark a run as orienteering (true), dismiss the suggestion (false) or forget it (null)."""
+    a = db().execute("SELECT file_hash FROM activities WHERE id=?", (aid,)).fetchone()
+    if not a:
+        raise HTTPException(404)
+    if not isinstance(body, dict) or set(body) - set(orienteering.TAGS) or not body:
+        raise HTTPException(400, "send {\"orienteering\": true | false | null}")
+    try:
+        for k, v in body.items():
+            out = orienteering.set_tag(a["file_hash"], k, v)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"tags": out}
+
+
+@app.get("/api/recovery")
+def recovery_api():
+    conn = db()
+    today = date.today()
+    return {"practices": library.practices(), "summary": recovery.summary(conn, today),
+            "log": recovery.log_entries((today - timedelta(days=56)).isoformat())[:60],
+            "advice": recovery.advice(conn, today), "kinds": list(recovery.KINDS)}
+
+
+@app.post("/api/recovery/log")
+def recovery_log(body: dict = Body(...)):
+    try:
+        return recovery.add(body.get("kind"), body.get("minutes"), body.get("date"))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/recovery/log/{entry_id}")
+def recovery_unlog(entry_id: str):
+    if not recovery.remove(entry_id):
+        raise HTTPException(404)
+    return {"ok": True}
 
 
 @app.get("/api/running")

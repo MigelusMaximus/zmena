@@ -152,6 +152,20 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] **Recovery**: only the overnight charts that have data are drawn, and one note names what wasn't recorded. Trend charts with fewer than two readings are hidden instead of showing an empty box
 - [x] **Goals**: one dense skills grid, each card naming its area in the area's colour, instead of half-empty rows per area
 - [x] README screenshots retaken from the demo athlete
+- [x] Progress check finale: the archetype name broke mid-word ("AEROBIC ENGIN / E"). Lines now break only between words, and a faint outline of your current shape sits behind the name
+- [x] **Activity page**: a hero with the sport badge and the headline numbers (units never wrap). A strength session reads as one card per exercise with its sets as chips, plus estimated 1RM and kg moved; the set-by-set table is folded. Splits show a speed bar and seconds faster or slower than your average pace, and columns the watch never filled are dropped. Fixed: the "how hard was it" buttons on this page saved nothing
+- [x] **Running**: training paces as five cards; race predictions without the Garmin column when the watch gave none; personal bests as record tiles linking to their run and marking new ones; form charts only when the watch measures them; all runs folded
+- [x] **Strength**: one progress card per lift (best estimated 1RM, change since the first session, trend line, sets, reps, volume); all sessions folded
+- [x] Running and Strength with no data show one "how to start" card instead of empty charts
+
+### Sprint 11: "1% better recovery, and maps that work for orienteers" (done 2026-12-08)
+- [x] **Recovery practices**: log a sauna, cold water, stretching or mobility, massage or foam rolling, and slow breathing in two taps (practice, minutes, date). Yoga and breathwork recorded on the watch count automatically. An 8-week chart shows minutes per practice; the log can be edited
+- [x] **Evidence per practice**, graded under the Library's honesty rules (sauna limited; cold water, stretching, massage and slow breathing moderate), each with dose, timing, what's uncertain and the studies, all checked on Crossref. The page opens with the order of impact: sleep and food first, practices last
+- [x] **Timing rules that apply to you**: if you use cold water, lifting days in the plan say to save it for a run or rest day (cold after every lift reduced muscle and strength gains in a 12-week trial). Rest days suggest the practices you actually do
+- [x] **Run maps**: streets, topographic and satellite base maps (your choice is remembered); the route coloured by pace or heart rate on the sequential ramp, with a legend; km markers, start and finish; hovering any chart moves a cursor on the map
+- [x] **Orienteering**: a run's laps become legs between controls, drawn in IOF overprint purple (triangle start, numbered circles, double-circle finish, leg lines). Each leg shows time, distance run, straight line, route efficiency, pace, HR and climb; the slowest legs per straight-line km are marked costly, and picking a leg zooms the map to your route on it
+- [x] Zmena suggests orienteering for GPS runs with 4+ laps pressed by hand at uneven distances and an even pace (interval sessions are excluded by their alternating pace). One tap marks it, or dismisses the suggestion for good. Tags survive a database rebuild
+- [x] Demo athlete: a recovery log, Sunday yoga and two forest orienteering events
 - Auto-sync when the watch is plugged in (tray app)
 - Garmin Connect / Strava export import for full history
 - Body Battery decoding, sleep-need model, HRV trend with smallest worthwhile change
@@ -167,6 +181,9 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** Skills are all-time achievements (they never go down); goals measure from where you started; the hexagon shows current state. Three time frames, three tools.
 - **2026-12-08** The coach is rule-based and explains every choice, not a black box: each rule maps to a cited principle, and each session says why it's there. ML can come later once we have outcome data.
 - **2026-12-08** Adherence gives partial credit (moved = full, swapped and partly done = half): punishing life happening makes people stop opening the app. The plan never asks you to make up missed sessions.
+- **2026-12-08** Recovery practices are graded by the same rules as the Library, and the page says first that sleep and food matter more. We log minutes, not a "recovery score": there's no evidence base for adding sauna and foam rolling into one number.
+- **2026-12-08** Orienteering control positions are taken from where each lap was pressed, so it works from any watch file without importing a course. Importing the planned course (IOF XML) would show the real control sites; that's a later step.
+- **2026-12-08** Base maps come from OpenStreetMap, OpenTopoMap and Esri imagery. Like the existing street map, the tile servers see which area you're viewing; your activities never leave your machine.
 - **2026-12-08** Share cards are drawn in the browser (SVG to PNG) with the display font embedded; nothing is uploaded. Public images (README, cards) only ever come from the demo athlete.
 - **2026-12-08** Lifting load uses session-RPE (Foster 2001) rather than heart rate alone, which misses most of the work of resistance training. The default is RPE 7 until per-session RPE logging exists; HR load wins when it is higher.
 - **2026-12-08** New or returning users (no sessions in 28 days) get a starter week: 3 sessions at 70 % volume, no intervals. Habit before intensity.

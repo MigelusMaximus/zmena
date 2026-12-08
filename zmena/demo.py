@@ -19,6 +19,7 @@ DEMO_DIR = DATA_DIR / "demo"
 WEEKS = 20
 HR_REST, LTHR, HR_MAX = 50, 172, 192
 CENTER = (51.5073, -0.1657)  # a loop in a big city park; any park would do
+FOREST = (51.4420, -0.2740)  # the orienteering events: open parkland and woods, south-west of the city
 # weekday -> session. A typical 5-day hybrid week.
 WEEK = {0: "lower", 1: "easy", 2: "upper", 3: "quality", 5: "long"}
 TITLES = {"lower": ("Strength: lower body", True, 50), "easy": ("Easy run", False, 35), "upper": ("Strength: upper body", True, 50),
@@ -96,6 +97,70 @@ class _Gen:
                 idx, start, km = idx + 1, i + 1, km + 1000
         self.c.executemany("INSERT INTO laps (activity_id, idx, start_t, elapsed_s, moving_s, distance_m, avg_speed, avg_hr, max_hr) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", laps)
+
+    # ---------------------------------------------------------------- orienteering
+
+    def orienteer(self, d, p, seed):
+        """A forest event: 11 controls, a lap pressed at each, and the route choices and small mistakes that
+        make real legs longer than the straight line. Its own random stream, so the rest of the demo is unchanged."""
+        r = random.Random(seed)
+        m_lat, m_lon = 111320.0, 111320.0 * math.cos(math.radians(FOREST[0]))
+        to_ll = lambda x, y: (FOREST[0] + y / m_lat, FOREST[1] + x / m_lon)
+        ctrl, (x, y), ang = [(0.0, 0.0)], (0.0, 0.0), r.uniform(0, 2 * math.pi)
+        for i in range(11):
+            ang += r.uniform(-1.6, 1.6)
+            dist = r.uniform(180, 520)
+            while abs(x + dist * math.cos(ang)) > 1300 or abs(y + dist * math.sin(ang)) > 900:
+                ang += 0.7  # turn back into the map
+            x, y = x + dist * math.cos(ang), y + dist * math.sin(ang)
+            ctrl.append((x, y))
+        ctrl.append((ctrl[-1][0] + 60, ctrl[-1][1] - 90))  # a short run-in to the finish
+        t0 = _ts(d, 10.5)
+        v_thr = 1000 / (280 - 18 * p)
+        recs, laps, hr, dist, t, alt = [], [], 100.0, 0.0, 0, 40.0
+        for leg, (a, b) in enumerate(zip(ctrl, ctrl[1:])):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(dx, dy)
+            nx, ny = -dy / L, dx / L
+            side = r.choice((-1, 1)) * r.uniform(0.05, 0.35)  # the route choice: round one side or the other
+            way = [a, (a[0] + dx * 0.5 + nx * L * side, a[1] + dy * 0.5 + ny * L * side)]
+            if r.random() < 0.25 and L > 200:  # overshoot the control and come back: the classic mistake
+                way.append((b[0] + dx / L * 90 + nx * 60, b[1] + dy / L * 90 + ny * 60))
+            way.append(b)
+            lap_t, lap_d, hrs = t, dist, []
+            terrain = r.uniform(0.5, 0.66)  # forest and rough ground: 7 to 9 min/km
+            for (ax, ay), (bx, by) in zip(way, way[1:]):
+                seg = math.hypot(bx - ax, by - ay)
+                done = 0.0
+                while done < seg:
+                    v = v_thr * terrain * (1 + r.gauss(0, 0.06))
+                    if done < 12 and (ax, ay) == way[0] and leg:  # find and punch the control
+                        v *= 0.35
+                    done = min(seg, done + v)
+                    dist += v
+                    f = done / seg
+                    lat, lon = to_ll(ax + (bx - ax) * f + r.gauss(0, 1.2), ay + (by - ay) * f + r.gauss(0, 1.2))
+                    alt = 40 + 14 * math.sin((ax + (bx - ax) * f) / 260) + 8 * math.cos((ay + (by - ay) * f) / 190)
+                    target = HR_REST + (LTHR - HR_REST) * min(1.05, (v / v_thr) ** 1.2 + 0.18)
+                    hr += (min(target, HR_MAX) - hr) / 25
+                    h = round(hr + r.gauss(0, 1.5))
+                    hrs.append(h)
+                    recs.append((t0 + t, lat, lon, alt, h, v, 80 + round(r.gauss(0, 1.5)), dist))
+                    t += 1
+            el = float(t - lap_t)
+            asc = sum(max(0, recs[i][3] - recs[i - 1][3]) for i in range(max(1, len(recs) - int(el)), len(recs)))
+            laps.append((leg, t0 + lap_t, el, el, dist - lap_d, (dist - lap_d) / el, round(sum(hrs) / len(hrs)), max(hrs),
+                         round(asc), "session_end" if leg == len(ctrl) - 2 else "manual"))
+        all_hr = [x[4] for x in recs]
+        aid = self.activity(t0, "running", "generic", float(t), profile_name="Orienteering", distance_m=dist,
+                            avg_speed=dist / t, max_speed=max(x[5] for x in recs), avg_hr=round(sum(all_hr) / len(all_hr)),
+                            max_hr=max(all_hr), avg_cadence=80.0, calories=round(dist / 1000 * 75),
+                            ascent_m=round(sum(l[8] for l in laps)))
+        self.c.executemany("INSERT INTO records (activity_id, t, lat, lon, alt_m, hr, speed, cadence, distance_m) "
+                           "VALUES (?,?,?,?,?,?,?,?,?)", [(aid, *x) for x in recs])
+        self.c.executemany("INSERT INTO laps (activity_id, idx, start_t, elapsed_s, moving_s, distance_m, avg_speed, avg_hr, "
+                           "max_hr, ascent_m, trigger) VALUES (?,?,?,?,?,?,?,?,?,?,?)", [(aid, *l) for l in laps])
+        return f"demo-{self.n:04d}"
 
     # ---------------------------------------------------------------- strength
 
@@ -182,6 +247,8 @@ def build(folder: Path = DEMO_DIR, seed: int = 7, log=print) -> Path:
     hard_yesterday = False
     total_weeks = (today - start).days // 7
     miss = today - timedelta(days=today.weekday() + 6)  # last week's easy run: one honest miss
+    o_days = {start + timedelta(weeks=w, days=6) for w in (total_weeks - 6, total_weeks - 2)}  # two forest events, Sundays
+    o_tags, rec_log, rr = {}, [], random.Random(seed + 101)  # own random stream: the rest of the demo is unchanged
     with conn:
         d = start
         while d <= today:
@@ -203,6 +270,19 @@ def build(folder: Path = DEMO_DIR, seed: int = 7, log=print) -> Path:
             if d.weekday() in (2, 4) and d < today and g.r.random() < 0.6:  # short breathing sessions, like the real watch
                 t0 = _ts(d, 21.5)
                 g.activity(t0, "training", "breathing", 600.0, profile_name="Breathwork")
+            if d < today and d in o_days:
+                o_tags[g.orienteer(d, p, seed * 1000 + d.toordinal())] = {"orienteering": True}
+            elif d < today and d.weekday() == 6 and rr.random() < 0.4:  # Sunday yoga, recorded on the watch
+                g.activity(_ts(d, 9), "training", "yoga", float(rr.choice([30, 40, 45]) * 60), profile_name="Yoga")
+            if today - d <= timedelta(weeks=10) and d <= today:  # the recovery habits you log by hand
+                wd = d.weekday()
+                for kind, mins, chance in (("sauna", (15, 20, 25), 0.75 if wd == 5 else 0),
+                                           ("cold", (10, 12), 0.5 if wd == 5 else 0),
+                                           ("soft_tissue", (8, 10), 0.6 if wd in (0, 3) else 0),
+                                           ("mobility", (10, 15), 0.45 if wd in (1, 4) else 0)):
+                    if rr.random() < chance and (d < today or kind == "mobility"):
+                        rec_log.append({"id": f"demo{len(rec_log):04d}", "date": d.isoformat(), "kind": kind,
+                                        "minutes": float(rr.choice(mins)), "created": d.isoformat()})
             d += timedelta(days=1)
     # a remembered plan for the last 3 weeks, so "Plan vs reality" has something to compare
     snaps = {}
@@ -218,6 +298,8 @@ def build(folder: Path = DEMO_DIR, seed: int = 7, log=print) -> Path:
                          "hard": hard, "minutes": minutes, "steps": [], "why": ""})
         snaps[(w0 - timedelta(days=1)).isoformat()] = days
     settings.write_json(coach.PLANS_PATH, {"snapshots": snaps})
+    settings.write_json(folder / "activity_tags.json", o_tags)
+    settings.write_json(folder / "recovery_log.json", {"entries": rec_log})
     analyze_all(conn, log=log)
     conn.close()
     log(f"Demo athlete written to {folder}")

@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from zmena import DB_PATH, coach, library, settings, web  # noqa: E402
+from zmena import DB_PATH, coach, library, orienteering, recovery, settings, web  # noqa: E402
 from zmena import science as sci  # noqa: E402
 from zmena.db import connect  # noqa: E402
 
@@ -27,7 +27,8 @@ class Sandbox(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self._saved = (web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS)
+        self._saved = (web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS,
+                       recovery.LOG_PATH, orienteering.TAGS_PATH)
         if self.db_source:
             shutil.copy(self.db_source, self.tmp / "zmena.db")
         web.use_data_dir(self.tmp)
@@ -36,7 +37,8 @@ class Sandbox(unittest.TestCase):
 
     def tearDown(self):
         self._conns.__exit__(None, None, None)
-        web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS = self._saved
+        (web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS,
+         recovery.LOG_PATH, orienteering.TAGS_PATH) = self._saved
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -552,6 +554,121 @@ class Library(unittest.TestCase):
         rule = next(r for r in library.load()["zmena_rules"] if "deload" in r["rule"].lower())
         self.assertIn(rule["grade"], ("limited", "mixed"))
         self.assertIn("coleman2024", [s["id"] for s in rule["sources"]])
+
+    def test_recovery_practices_follow_the_same_rules(self):
+        from zmena import library
+        d = self.raw()
+        p = next(x for x in d["recovery_practices"]["items"] if x["grade"] == "moderate")
+        p.pop("caveat")
+        self.assertTrue(any("needs a caveat" in x for x in library.validate(d)))
+        d = self.raw()
+        d["recovery_practices"]["items"][0]["sources"] = ["nope"]
+        self.assertTrue(any("unknown source nope" in x for x in library.validate(d)))
+        self.assertEqual({p["kind"] for p in library.practices()["items"]}, set(recovery.KINDS))
+        cold = next(p for p in library.practices()["items"] if p["kind"] == "cold")
+        self.assertIn("roberts2015", [s["id"] for s in cold["sources"]])  # the cost to muscle gain is always shown
+
+
+class RecoveryLog(Sandbox):
+    """Sauna, cold, mobility: what you log by hand is validated, kept, and merged with what the watch records."""
+
+    def test_rejects_bad_entries(self):
+        today = date(2026, 6, 10)
+        bad = [("massage", 10, None), ("sauna", 0, None), ("sauna", 241, None), ("sauna", True, None),
+               ("sauna", "ten", None), ("sauna", float("nan"), None), ("sauna", 10, "2026-06-11"),
+               ("sauna", 10, "2025-06-01"), ("sauna", 10, "10/06/2026"), ("sauna", None, None)]
+        for kind, mins, day in bad:
+            with self.subTest(kind=kind, mins=mins, day=day), self.assertRaises(ValueError):
+                recovery.add(kind, mins, day, today=today)
+        self.assertEqual(recovery.log_entries(), [])
+
+    def test_add_remove_and_api(self):
+        from fastapi import HTTPException
+        e = web.recovery_log({"kind": "sauna", "minutes": 20})
+        self.assertEqual(recovery.log_entries()[0]["id"], e["id"])
+        out = web.recovery_api()
+        self.assertEqual(out["summary"]["last7"]["sauna"], 20)
+        self.assertEqual([p["kind"] for p in out["practices"]["items"]], list(recovery.KINDS))
+        self.assertTrue(any(a["kind"] == "sauna" for a in out["advice"]))
+        self.assertEqual(web.recovery_unlog(e["id"]), {"ok": True})
+        with self.assertRaises(HTTPException):
+            web.recovery_unlog(e["id"])
+        with self.assertRaises(HTTPException):
+            web.recovery_log({"kind": "sauna", "minutes": -5})
+
+    def test_cold_advice_cites_the_lifting_trial(self):
+        recovery.add("cold", 10)
+        a = next(x for x in web.recovery_api()["advice"] if x["kind"] == "cold")
+        self.assertEqual(a["sources"], ["roberts2015"])
+
+
+class RecoveryAndMaps(Sandbox):
+    """On the demo athlete: watch sessions count as recovery, and the forest events read as orienteering."""
+
+    def setUp(self):
+        super().setUp()
+        from zmena import demo
+        try:
+            demo.build(self.tmp, log=lambda *a: None)
+        except Exception:
+            self.tearDown()
+            raise
+
+    def test_watch_sessions_count(self):
+        s = web.recovery_api()["summary"]
+        self.assertIn("mobility", s["watch_kinds"])  # the demo's Sunday yoga
+        self.assertIn("breathwork", s["watch_kinds"])
+        self.assertEqual(len(s["weeks"]), 8)
+        self.assertTrue(all(len(v) == 8 for v in s["minutes"].values()))
+
+    def test_orienteering_course_and_legs(self):
+        runs = [a for a in web.activities() if a["orienteering"]]
+        self.assertEqual(len(runs), 2)
+        d = web.activity(runs[0]["id"])
+        c = d["course"]
+        self.assertFalse(d["suggest_orienteering"])  # already tagged: don't ask again
+        self.assertEqual(len(c["controls"]), len(d["laps"]) - 1)
+        self.assertEqual(c["legs"][-1]["to"], "F")
+        for leg in c["legs"]:
+            self.assertLessEqual(leg["efficiency"], 1.0)
+            self.assertLessEqual(leg["straight_m"], leg["run_m"] + 25)  # GPS jitter aside, never shorter than straight
+        self.assertTrue(any(l.get("costly") for l in c["legs"]))
+        self.assertEqual(len(d["route"][0]), 6)
+        self.assertEqual(d["track"], [p[:2] for p in d["route"]])
+
+    def test_tag_endpoint(self):
+        from fastapi import HTTPException
+        run = next(a for a in web.activities() if a["sport"] == "running" and not a["orienteering"])
+        self.assertIsNone(web.activity(run["id"])["course"])
+        self.assertEqual(web.activity_tags(run["id"], {"orienteering": True})["tags"], {"orienteering": True})
+        self.assertIsNotNone(web.activity(run["id"])["course"])
+        self.assertEqual(web.activity_tags(run["id"], {"orienteering": False})["tags"], {"orienteering": False})
+        self.assertFalse(next(a for a in web.activities() if a["id"] == run["id"])["orienteering"])
+        self.assertEqual(web.activity_tags(run["id"], {"orienteering": None})["tags"], {})
+        for bad in ({"orienteering": "yes"}, {"race": True}, {}):
+            with self.subTest(bad=bad), self.assertRaises(HTTPException):
+                web.activity_tags(run["id"], bad)
+        with self.assertRaises(HTTPException):
+            web.activity_tags(999999, {"orienteering": True})
+
+
+class OrienteeringDetection(unittest.TestCase):
+    lap = staticmethod(lambda d, s, trig="manual": {"distance_m": d, "elapsed_s": s, "trigger": trig})
+
+    def test_uneven_even_paced_legs_are_suggested(self):
+        laps = [self.lap(d, d * 0.45) for d in (420, 180, 610, 250, 330)]
+        self.assertTrue(orienteering.looks_like_orienteering("running", laps))
+        self.assertFalse(orienteering.looks_like_orienteering("running", laps, has_track=False))
+        self.assertFalse(orienteering.looks_like_orienteering("cycling", laps))
+
+    def test_intervals_are_not(self):
+        """Real interval sessions: fast reps and walked recoveries alternate, so the pace spread is huge."""
+        laps = [self.lap(958, 240), self.lap(373, 245), self.lap(923, 245), self.lap(329, 245), self.lap(896, 243)]
+        self.assertFalse(orienteering.looks_like_orienteering("running", laps))
+        self.assertFalse(orienteering.looks_like_orienteering("running", [self.lap(1000, 300, "distance")] * 6))
+
+    def test_haversine(self):
+        self.assertAlmostEqual(orienteering.haversine((51.5, 0), (51.5 + 1 / 111.32, 0)), 1000, delta=5)
 
 
 if __name__ == "__main__":

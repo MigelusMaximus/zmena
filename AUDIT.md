@@ -178,14 +178,34 @@ Verification:
 | D2 | 🟡 | Activities had an "Effect" column that was empty for almost every session | Demo and real screenshots | **Removed** |
 | D3 | 🟡 | Recovery showed up to six "No data yet" boxes, and "Sleep stages: No data" above a full set of sleep scores | Demo screenshot | **Fixed.** Only cards with data are drawn; one note lists the rest |
 | D5 | 🔴 | Progress check finale broke the archetype mid-word ("AEROBIC ENGIN / E"). Each letter is its own animated inline box, so the browser could wrap between any two letters | Founder screenshot at 1704 px | **Fixed.** Letters are grouped per word and a line only breaks between words; the name is balanced over two lines when needed, and a faint outline of your current shape sits behind it. Regression test: all 9 archetype names at 320, 390, 768, 1280 and 1704 px, on demo and real data |
+| D6 | 🔴 | The RPE buttons on the activity page did nothing: the widget was drawn but never wired, so a lift rated there kept the default load | Found while redesigning the page | **Fixed.** Browser test clicks 6, checks the server stored it, then restores |
+| D7 | 🟡 | Hero and tile numbers wrapped their unit onto a second line ("11.29 / km") | Screenshot at 1440 px | **Fixed.** Units are set small beside the number; a test checks no hero number wraps |
+| D8 | 🟡 | Empty columns and charts: Garmin predictions, split power and cadence, three running-form charts, and empty Running and Strength pages showing a dozen "No data yet" boxes | Demo and empty-database screenshots | **Fixed.** Empty columns and charts are dropped, and an empty page gets one "how to start" card. Tests on every server |
 | D4 | 🟡 | Activity rows on Today were clickable `div`s, which can't be reached with the keyboard | Code review | **Fixed.** They are links now, as on Activities |
 
 Verification:
 - 52 unit tests;
 - HTTP smoke test plus 60 parallel requests on the real, empty and demo servers, with 0 failures;
-- 39 new Design v3 browser checks on demo and real data at desktop width and on the empty and demo servers on a phone. They cover one hero per page, week grouping and filters, links, lift parsing, the glossary covering every term, and no empty Recovery boxes;
+- 52 Design v3 browser checks (39 at first, 13 added for the activity, Running and Strength pages) on demo and real data at desktop width and on the empty and demo servers on a phone. They cover one hero per page, week grouping and filters, links, lift parsing, the glossary covering every term, and no empty Recovery boxes;
 - the Library, chart-tool and progress-check suites rerun with 0 failures;
 - screenshots of 11 pages in 6 server, theme and viewport setups, with no JavaScript errors and no horizontal overflow.
+
+## 12. Sprint 11 review (recovery practices, maps, orienteering)
+
+| # | Sev | Finding | Evidence | Status |
+|---|---|---|---|---|
+| S1 | 🟠 | Any JavaScript error while drawing a page showed "Zmena isn't running", because the error screen treated every `TypeError` as a failed connection | Found when the Recovery page hit a stale server | **Fixed.** Only a failed request counts as offline |
+| S2 | 🟠 | In dark mode the orienteering route took the theme's near-white text colour and vanished against its white outline on the light map | Phone screenshot, dark theme | **Fixed.** Map ink is fixed dark, because the tiles are always light. Browser regression test |
+| S3 | 🟡 | The dark theme's palest pace colour was almost invisible on the light map tiles | Same screenshots | **Fixed.** The map uses the light theme's ramp in both themes. Browser regression test |
+| S4 | 🟡 | A naive "uneven manual laps = orienteering" rule flagged all 5 of the founder's interval sessions | Real data: fast reps and walked recoveries alternate | **Fixed** before shipping: the suggestion also needs an even pace. 0 false suggestions on 207 real activities |
+| S5 | 🟡 | The 5-colour practice chart first failed the colour-blindness check (pink next to teal) | Palette validator | **Fixed.** Stacking order chosen so every neighbour passes in light and dark |
+| S6 | 🟢 | "Costly" legs included the short taped run-in to the finish | Demo course | **Fixed.** The finish leg is not ranked |
+
+Verification:
+- 62 unit tests (10 new: log validation and API, watch sessions counting, honesty rules on practices, orienteering detection on real interval laps, course geometry, tag endpoint);
+- HTTP smoke test plus a 70-request parallel burst on the real, empty and demo servers, with 0 failures. Adversarial checks of the new endpoints: 15 malformed bodies rejected with 400/422 and never 500, path tricks in ids, and 40 parallel logs then 40 parallel deletes with none lost;
+- 39 Sprint 11 browser checks on demo (desktop and phone), the empty server and real data (logging and deleting, every map, the course, leg selection, chart-to-map cursor, tagging, dark-mode inks);
+- Design v3, Library, chart-tool, progress-check and finale suites rerun, all passing.
 
 ---
 

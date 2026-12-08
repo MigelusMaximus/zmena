@@ -6,7 +6,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw Object.assign(new Error(`${p}: ${r.status}`), { status: r.status }); return r.json(); };
+const api = async (p) => { const r = await fetch(p).catch(() => { throw Object.assign(new Error(`${p}: offline`), { offline: true }); }); if (!r.ok) throw Object.assign(new Error(`${p}: ${r.status}`), { status: r.status }); return r.json(); };
 const isNum = (x) => typeof x === "number" && isFinite(x);
 const sum = (a) => a.reduce((s, x) => s + (x || 0), 0);
 
@@ -56,6 +56,7 @@ const G = {
   ef: ["Efficiency", "Speed per heartbeat. Rising over weeks = your aerobic fitness is improving.", "Efficiency factor: normalized graded pace (m/min) ÷ average HR."],
   decoupling: ["Heart-rate drift", "How much your heart rate crept up relative to pace from the first to the second half. Under 5% = strong aerobic base for that duration.", "Aerobic decoupling Pa:HR (Friel)."],
   gap: ["Grade-adjusted pace", "Your pace converted to flat-ground effort — uphills count as faster, downhills as slower.", "Minetti et al. (2002) energy cost of running on gradients."],
+  route_eff: ["Route efficiency", "Orienteering: the straight line between two controls divided by the distance you actually ran. 100% is impossible in real terrain; 75–90% is a clean leg, and a low number points to a detour or a mistake.", "Great-circle distance between where the lap before and this lap were pressed ÷ the lap's GPS distance."],
   ngp: ["Normalized pace", "Grade-adjusted pace weighted for surges — what the run felt like for your body.", "30-sample rolling GAP, 4th-power mean (as in normalized power)."],
   if: ["Intensity", "How hard the run was relative to your threshold pace. 0.75 easy, 0.85 steady, 0.95–1.05 race-hard.", "Intensity factor = normalized graded pace ÷ Daniels threshold pace."],
   trimp: ["TRIMP", "Banister's training impulse — minutes weighted exponentially by heart-rate intensity.", "Banister (1991), male/female coefficients."],
@@ -126,6 +127,10 @@ const GLYPH = {
   rest: `<path d="M19.5 14.6A7.8 7.8 0 1 1 9.4 4.5a6.2 6.2 0 0 0 10.1 10.1z"/>`,
   done: `<path d="M5 12.5l4.5 4.5L19 7.5"/>`,
   unavailable: `<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>`,
+  sauna: `<path d="M7 20c-2-2.4 2-4.6 0-7s2-4.6 0-7M12 20c-2-2.4 2-4.6 0-7s2-4.6 0-7M17 20c-2-2.4 2-4.6 0-7s2-4.6 0-7"/>`,
+  cold: `<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.6 4.6 12 7l2.4-2.4M9.6 19.4 12 17l2.4 2.4"/>`,
+  roller: `<rect x="3" y="7.5" width="18" height="7.5" rx="3.75"/><path d="M7.5 7.5v7.5M16.5 7.5v7.5M4 19.5h16"/>`,
+  orienteering: `<path d="M5 21V3.5M5 4h13v8.5H5"/><path d="M5 4l13 8.5" />`,
 };
 const KIND_SPORT = { lower: "strength_training", upper: "strength_training", full: "strength_training", full_b: "strength_training",
   threshold: "running", intervals: "running", easy: "running", long: "running", zone2: "running" };
@@ -386,11 +391,13 @@ document.addEventListener("click", (e) => { // the backdrop is body::after, so a
   if (e.target === document.body && document.body.classList.contains("c-exp-open")) document.querySelectorAll(".c-expanded").forEach((x) => toggleExpand(x, false));
 });
 window.addEventListener("hashchange", () => document.querySelectorAll(".c-expanded").forEach((x) => toggleExpand(x, false)));
-function syncHover(group) { // hovering one chart highlights the same index on the others
+function syncHover(group, follow) { // hovering one chart highlights the same index on the others (and moves the map cursor)
   group = group.filter(Boolean);
   group.forEach((c) => {
+    c.canvas.addEventListener("mouseleave", () => follow && follow(null));
     c.options.onHover = (_e, els) => {
       const idx = els.length ? els[0].index : null;
+      if (follow) follow(idx);
       group.forEach((o) => {
         if (o === c) return;
         const pt = idx == null ? null : o.getDatasetMeta(0).data[idx];
@@ -426,6 +433,13 @@ function trendSpark(vals, color, { zero = false, label = "" } = {}) {
     (zero ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>` : "") +
     `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` +
     `<circle cx="${X(li)}" cy="${y(v[li])}" r="3" fill="${color}"/></svg>`;
+}
+// "11.29 km" → the number, then its unit small (a unit never wraps onto its own line). Durations like "1 h 5 min" stay as they are.
+const unit = (txt) => { const m2 = String(txt).match(/^([\d.,:]+)\s*(.*)$/); return m2 && m2[2] && !/\d/.test(m2[2]) ? `${m2[1]}<small>${esc(m2[2])}</small>` : esc(txt); };
+// A page with nothing to show yet: its hero, then one card that says how to fill it (never a wall of empty charts)
+function emptyPage(app, topic, eyebrow, title, h, text) {
+  app.innerHTML = phero({ eyebrow, title, topic }) + `<div class="card empty-state"><span class="sbadge" style="--sc:var(--series-${topic === "strength" ? 2 : 1})">${glyph(topic === "strength" ? "strength_training" : "running")}</span>
+    <h2>${esc(h)}</h2><p class="muted">${esc(text)}</p><a class="btn ghost" href="#/learn/${topic}">Learn the basics in the Library</a></div>`;
 }
 // One hero per page, the Library's pattern: what this page is, its few headline numbers, one action.
 // stats: [value, label, note?]; topic tints the glow and draws the topic's line art.
@@ -502,7 +516,7 @@ async function route() {
   const app = $("#app");
   app.innerHTML = `<div class="empty">Loading…</div>`;
   try { await (routes[name] || renderToday)(app, arg); } catch (e) {
-    const gone = e.status === 404, offline = e instanceof TypeError; // fetch() throws TypeError when the server is down
+    const gone = e.status === 404, offline = !!e.offline; // only a failed fetch means the server is down; a bug in a page is not that
     app.innerHTML = `<div class="card empty-state"><h2>${gone ? "Nothing here" : offline ? "Zmena isn't running" : "This page didn't load"}</h2>
       <p class="muted">${gone ? "This link points to something that isn't in your data: an old bookmark, or an activity from another data folder."
         : offline ? "The dashboard lost its connection. Start it again with <code>python -m zmena serve</code>, then reload."
@@ -782,7 +796,7 @@ async function renderActivities(app) {
   const row = (a) => {
     const run = a.sport === "running", dist = a.distance_m > 100;
     return `<a class="mrow" href="#/activity/${a.id}">${sportBadge(sportKey(a), sportName(a))}
-      <span class="mr-t"><b>${esc(sportName(a))}</b><span>${new Date(a.start_time_t * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} · ${fmt.hm(a.start_time_t)}</span></span>
+      <span class="mr-t"><b>${esc(a.orienteering ? "Orienteering" : sportName(a))}</b><span>${new Date(a.start_time_t * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} · ${fmt.hm(a.start_time_t)}</span></span>
       ${cell(dist ? fmt.km(a.distance_m) : "–", "distance", dist ? "" : "nil")}${cell(fmt.hmin(a.moving_s), "time")}
       ${cell(run ? fmt.paceSpeed(a.avg_speed) : a.volume_kg ? fmt.n(a.volume_kg / 1000, 1) + " t" : "–", run ? "pace" : a.volume_kg ? "volume" : "", run || a.volume_kg ? "opt" : "opt nil")}
       ${cell(a.avg_hr ?? "–", "avg HR", "opt" + (a.avg_hr ? "" : " nil"))}${cell(fmt.n(a.load), "load")}</a>`;
@@ -839,6 +853,7 @@ async function renderActivity(app, id) {
   const a = d.activity, m = d.metrics, S = d.streams;
   const isRun = a.sport === "running";
   const zc = zoneColors(), zb = d.zones.map(Math.round);
+  const sets = d.sets.filter((x) => x.set_type === "active");
   const zones = [1, 2, 3, 4, 5].map((z) => m[`z${z}_s`] || 0);
   const zoneParts = zones.map((v, k) => ({ value: v, color: zc[k], ink: k < 2 ? "#0b0b0b" : "#fff", text: fmt.dur(v),
     label: `Zone ${k + 1} (${k === 0 ? `<${zb[0]}` : k === 4 ? `≥${zb[3]}` : `${zb[k - 1]}–${zb[k] - 1}`} bpm)` }));
@@ -901,54 +916,242 @@ async function renderActivity(app, id) {
     ["Avg stress", fmt.n(a.avg_stress)], ["Device", a.device],
   ].filter(([, v]) => v != null && v !== "–");
 
-  const title = a.profile_name || sportName(a);
+  const title = a.profile_name || sportName(a), sk = sportKey(a);
+  const topic = { running: "running", strength_training: "strength", breathing: "breathing" }[sk] || "hybrid";
+  const work = sets.length ? exerciseCards(sets) : "";
   app.innerHTML = `
-    ${head(esc(title), `${fmt.dt(a.start_time_t)}`)}
-    <p style="font-size:17px;margin:-12px 0 22px;max-width:80ch">${esc(activitySummary(a, m))}</p>
-    <div class="grid g6">
-      ${isRun ? tile("Distance", fmt.km(a.distance_m)) : tile("Duration", fmt.hmin(a.moving_s))}
-      ${isRun ? tile("Time", fmt.dur(a.moving_s)) : tile("Calories", fmt.n(a.calories), "kcal")}
-      ${isRun ? tile("Pace", fmt.paceSpeed(a.avg_speed)) : tile(term("volume"), m.volume_kg ? fmt.n(m.volume_kg) + "<small>kg</small>" : "–")}
-      ${tile("Avg heart rate", (a.avg_hr ?? "–") + "<small>bpm</small>", `max ${a.max_hr ?? "–"}`)}
-      ${tile(term("load"), fmt.n(m.load))}
-      ${isNum(a.aerobic_te) ? tile(term("te", "Training effect"), fmt.n(a.aerobic_te, 1), V.te(a.aerobic_te) ? chip(...V.te(a.aerobic_te)) : "")
-        : tile("How hard", d.rpe_source === "default" ? "–" : `${d.rpe}<small>/10</small>`, d.rpe_source === "default" ? "not rated yet" : d.rpe_source === "you" ? "your rating" : "watch rating")}
-    </div>
+    ${phero({ eyebrow: `<a class="ph-back" href="#/activities">← Activities</a> · ${esc(sportName(a))} · ${esc(fmt.dt(a.start_time_t))}`, title: `${sportBadge(sk)}${esc(title)}`,
+      topic, cls: "act-hero", text: esc(activitySummary(a, m)),
+      stats: [
+        isRun ? [unit(fmt.km(a.distance_m)), "distance"] : [unit(fmt.hmin(a.moving_s)), "duration"],
+        isRun ? [fmt.dur(a.moving_s), "moving time"] : m.volume_kg ? [fmt.n(m.volume_kg) + "<small>kg</small>", term("volume")] : [fmt.n(a.calories) + "<small>kcal</small>", "calories"],
+        ...(isRun ? [[unit(fmt.paceSpeed(a.avg_speed)), "pace"]] : []),
+        [(a.avg_hr ?? "–") + "<small>bpm</small>", "avg heart rate", a.max_hr ? `max ${a.max_hr}` : ""],
+        [fmt.n(m.load), term("load")],
+        isNum(a.aerobic_te) ? [fmt.n(a.aerobic_te, 1), term("te", "training effect"), V.te(a.aerobic_te) ? chip(...V.te(a.aerobic_te)) : ""]
+          : [d.rpe_source === "default" ? "–" : `${d.rpe}<small>/10</small>`, "how hard", d.rpe_source === "default" ? "not rated yet" : d.rpe_source === "you" ? "your rating" : "watch rating"],
+      ] })}
+    ${d.suggest_orienteering ? `<div class="card o-sugg">${sportBadge("running")}<div><b>This looks like orienteering</b>
+      <p class="muted">${d.laps.filter((l) => l.trigger === "manual").length} laps pressed by hand at uneven distances. Show them as controls, with each leg's route efficiency?</p>
+      <div class="o-btns"><button type="button" class="btn" data-otag="true">Show as a course</button><button type="button" class="btn ghost" data-otag="false">Not orienteering</button></div></div></div>` : ""}
     <div class="grid ${d.track.length ? "g-2-1" : "g2"}">
-      ${d.track.length ? `<div class="card map-card"><div id="map"></div></div>` : ""}
+      ${d.track.length ? mapCard(d, isRun) : ""}
       ${card("How it went", "", verdictHtml)}
       ${!d.track.length && zones.some((v) => v) ? card("Heart-rate zones", `Based on your threshold heart rate (${d.profile.lthr} bpm)`, segmented(zoneParts)) : ""}
     </div>
     ${d.track.length && zones.some((v) => v) ? card("Heart-rate zones", `Based on your threshold heart rate (${d.profile.lthr} bpm)`, segmented(zoneParts)) : ""}
     ${streams.length ? section("Second by second", useDist ? "x-axis: distance (km) · hover to compare charts" : "x-axis: minutes · hover to compare charts") +
       `<div class="card">${streams.map(([k, name]) => `<div class="card-sub" style="margin:${k === streams[0][0] ? 0 : 14}px 0 4px;font-weight:600;color:var(--text-primary)">${name}</div>${canvas("s_" + k, "xs")}`).join("")}</div>` : ""}
-    ${d.sets.length ? section("Sets") + card("", `${term("e1rm", "Estimated 1-rep max")} per set`,
-      table(["#", "Exercise", "Reps", "Weight", "Time", "Est. 1RM"], d.sets.filter((s) => s.set_type === "active").map((s, k) => ({
-        cells: [k + 1, esc(s.exercise.replace(/_/g, " ")), s.reps ?? "–", s.weight_kg ? s.weight_kg + " kg" : "–", fmt.dur(s.duration_s),
-          s.weight_kg && s.reps && s.reps <= 12 ? fmt.n(e1rmJS(s.weight_kg, s.reps), 1) + " kg" : "–"] })), { numCols: [0, 2, 3, 4, 5] })) : ""}
+    ${sets.length ? section("The work", `${sets.length} working sets · ${term("e1rm", "estimated 1-rep max")} from your best set`) + work +
+      `<details class="fold sets-fold"><summary><span class="fold-t">Every set</span><span class="fold-s">Set by set, with time under load</span></summary><div class="card">` +
+      table(["#", "Exercise", "Reps", "Weight", "Time", "Est. 1RM"], sets.map((s, k) => ({
+        cells: [k + 1, esc(exName(s.exercise)), s.reps ?? "–", s.weight_kg ? s.weight_kg + " kg" : "–", fmt.dur(s.duration_s),
+          s.weight_kg && s.reps && s.reps <= 12 ? fmt.n(e1rmJS(s.weight_kg, s.reps), 1) + " kg" : "–"] })), { numCols: [0, 2, 3, 4, 5] }) + `</div></details>` : ""}
     ${d.best_efforts.length ? section("Best efforts in this run") + card("", "Fastest stretch for each distance within this run",
       table(["Distance", "Time", "Pace", "Starts at", "VDOT"], d.best_efforts.map((b) => ({ cells: [fmt.km(b.distance_m, b.distance_m < 1000 ? 1 : 0), fmt.dur(b.time_s),
         fmt.pace(b.time_s / (b.distance_m / 1000)) + " /km", fmt.dur(b.start_offset_s), fmt.n(vdotJS(b.distance_m, b.time_s), 1)] })), { numCols: [1, 2, 3, 4] })) : ""}
-    ${d.laps.length > 1 && d.laps.length < 120 ? section("Splits") + card("", "", table(["Lap", "Time", "Distance", isRun ? "Pace" : "Speed", "Avg HR", "Max HR", "Power", "Cadence"],
-      d.laps.map((l) => ({ cells: [l.idx + 1, fmt.dur(l.moving_s), fmt.km(l.distance_m), isRun ? fmt.paceSpeed(l.avg_speed) : fmt.n((l.avg_speed || 0) * 3.6, 1),
-        l.avg_hr ?? "–", l.max_hr ?? "–", l.avg_power ?? "–", l.avg_cadence ? (isRun ? l.avg_cadence * 2 : l.avg_cadence) : "–"] })),
-      { numCols: [1, 2, 3, 4, 5, 6, 7] })) : ""}
+    ${d.course ? courseSection(d) : ""}
+    ${d.laps.length > 1 && d.laps.length < 120 && !d.course ? section("Splits", isRun ? "bar = speed, fastest lap full width · seconds per km vs your average pace" : "") + card("", "", splitsTable(d.laps, isRun)) : ""}
     <div class="card" style="margin-top:16px"><details class="more"><summary>All recorded metrics</summary>
       <div class="verdicts" style="margin-top:8px">${watchAll.map(([k, v]) => verdictRow(k, esc(v))).join("")}</div></details></div>`;
 
-  if (d.track.length) {
-    try {
-      map = L.map("map", { scrollWheelZoom: false });
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
-      const pl = L.polyline(d.track, { color: seriesColor(1), weight: 4 }).addTo(map);
-      map.fitBounds(pl.getBounds(), { padding: [16, 16] });
-    } catch (e) { console.warn("map unavailable", e); $("#map").innerHTML = `<div class="empty">Map unavailable (offline?)</div>`; }
-  }
+  const mv = d.track.length ? drawRunMap(d, isRun) : null;
+  app.querySelectorAll("[data-otag]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    const res = await post(`/api/activity/${a.id}/tags`, { orienteering: b.dataset.otag === "true" ? true : b.dataset.otag === "false" ? false : null }).catch(() => null);
+    if (!res || !res.ok) { b.disabled = false; return; }
+    await route();
+    const c = $("#course") || $("#map"); if (c) c.scrollIntoView({ block: "start" });
+  }));
+  wireRpe(app, () => setTimeout(() => { if (location.hash === `#/activity/${a.id}`) route(); }, 1400)); // the new load shows in the hero
   const color = seriesColor(1);
   syncHover(streams.map(([k, name, data, f, reverse]) => chart("s_" + k, "line", xl, [line(name, data, color, k === "alt")], options({
     yFmt: f, reverse, xMax: 10, yTicks: 4, ...streamRange(data, reverse),
     tipTitle: (it) => (useDist ? `${it[0].label} km` : `${it[0].label} min`),
-  }))));
+  }))), mv ? (i) => mv.follow(i == null ? null : S.t[i] - a.start_time_t) : null);
+}
+
+// ================================================================== run maps
+// Three base maps (streets, topographic, satellite), the route coloured by pace or heart rate on the sequential
+// ramp (darker = faster or harder), km markers, and a cursor that follows the charts. Orienteering runs get the
+// course drawn the IOF way, in overprint purple: triangle start, numbered circles, double-circle finish.
+const O_PURPLE = "#b0168f";
+const MAP_KEY = "zmena.map.base", MAP_COLOR_KEY = "zmena.map.colour";
+const MAP_SEQ = ["#84b9f3", "#519ced", "#257de0", "#1b64be", "#0f4a96"]; // = --seq-1..5 of the light theme
+function baseLayers() {
+  const osm = "© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors";
+  return {
+    Streets: L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: osm }),
+    Topographic: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { maxZoom: 17, attribution: `${osm}, SRTM · map style © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)` }),
+    Satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Imagery © Esri, Maxar, Earthstar Geographics" }),
+  };
+}
+function mapCard(d, isRun) {
+  const hasHr = d.route.some((p) => p[5]), hasSpd = isRun && d.route.some((p) => p[4] > 0.5);
+  const modes = [["pace", "Pace", hasSpd], ["hr", "Heart rate", hasHr], ["plain", "Route", true]].filter((m) => m[2]);
+  const canMark = isRun && !d.course && !d.suggest_orienteering && d.laps.length >= 3 && !d.tags.orienteering;
+  return `<div class="card map-card"><div class="map-bar">
+      ${modes.length > 1 ? `<div class="rq-seg" role="group" aria-label="Colour the route by">${modes.map(([k, l]) => `<button type="button" data-mc="${k}" aria-pressed="false">${l}</button>`).join("")}</div>` : ""}
+      <div class="map-legend" aria-live="polite"></div></div>
+    <div id="map" role="region" aria-label="Map of the route"></div>
+    ${canMark || d.tags.orienteering === false ? `<div class="map-foot"><button type="button" class="linkbtn" data-otag="true">Orienteering? Show the laps as controls</button></div>` : ""}</div>`;
+}
+function drawRunMap(d, isRun) {
+  const R = d.route;
+  const P = R.map((p) => [p[0], p[1]]);
+  const handle = { follow() {} };
+  try {
+    map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.5 });
+    map.fitBounds(L.latLngBounds(P), { padding: [20, 20] }); // a view first: vector layers need one
+    const layers = baseLayers(), saved = localStorage.getItem(MAP_KEY);
+    const startLayer = layers[saved] || (d.course ? layers.Topographic : layers.Streets);
+    startLayer.addTo(map);
+    L.control.layers(layers, null, { position: "topright" }).addTo(map);
+    map.on("baselayerchange", (e) => localStorage.setItem(MAP_KEY, e.name));
+    const fg = "#0b0b0b", halo = "#ffffff"; // map tiles stay light in dark mode, so the ink does too
+    L.polyline(P, { color: halo, weight: 8, opacity: 0.85, interactive: false }).addTo(map); // a surface ring under the route (drawn first)
+    const routeLayer = L.layerGroup().addTo(map), extras = L.layerGroup().addTo(map), courseLayer = L.layerGroup().addTo(map);
+    const seq = MAP_SEQ; // the light theme's ramp in both themes: the tiles underneath are always light
+    const paint = (mode) => {
+      routeLayer.clearLayers();
+      const lg = $(".map-legend");
+      const raw = mode === "pace" ? R.map((p) => (p[4] > 0.5 ? p[4] : null)) : mode === "hr" ? R.map((p) => p[5] || null) : null;
+      const val = raw && raw.map((v, i) => { // a rolling mean over ~20 points, so GPS jitter doesn't turn the line into confetti
+        if (v == null) return null; let s = 0, n = 0;
+        for (let j = Math.max(0, i - 10); j <= Math.min(raw.length - 1, i + 10); j++) if (raw[j] != null) { s += raw[j]; n++; }
+        return s / n; });
+      if (!val) { L.polyline(P, { color: d.course ? fg : seriesColor(1), weight: d.course ? 3 : 4, opacity: 0.95 }).addTo(routeLayer); if (lg) lg.innerHTML = ""; return; }
+      const s = val.filter(isNum).sort((x, y) => x - y);
+      const q = (f) => s[Math.floor(f * (s.length - 1))];
+      const cuts = [0.2, 0.4, 0.6, 0.8].map(q); // quintiles: each colour covers a fifth of the run
+      const bin = (v) => (v == null ? -1 : cuts.filter((c) => v > c).length);
+      let start = 0;
+      for (let i = 1; i <= R.length; i++) {
+        if (i === R.length || bin(val[i]) !== bin(val[start])) {
+          const b = bin(val[start]);
+          L.polyline(P.slice(start, Math.min(i + 1, R.length)), { color: b < 0 ? css("--text-tertiary") : seq[b], weight: 5, opacity: 1, lineCap: "butt" }).addTo(routeLayer);
+          start = i;
+        }
+      }
+      const lab = (v) => (mode === "pace" ? fmt.pace(1000 / v) : fmt.n(v));
+      if (lg) lg.innerHTML = `<span>${mode === "pace" ? `Slower · ${lab(q(0.05))}` : `${lab(q(0.05))} bpm`}</span><span class="ml-ramp" role="img" aria-label="Colour ramp, light to dark">${seq.map((c) => `<i style="background:${c}"></i>`).join("")}</span><span>${mode === "pace" ? `${lab(q(0.95))} /km · Faster` : `${lab(q(0.95))} bpm`}</span>`;
+    };
+    const buttons = [...document.querySelectorAll("[data-mc]")];
+    const pick = (m) => { buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mc === m))); paint(m); };
+    buttons.forEach((b) => b.addEventListener("click", () => { localStorage.setItem(MAP_COLOR_KEY, b.dataset.mc); pick(b.dataset.mc); }));
+    const want = localStorage.getItem(MAP_COLOR_KEY);
+    pick(buttons.some((b) => b.dataset.mc === want) ? want : d.course ? "plain" : buttons.length ? buttons[0].dataset.mc : "plain");
+    if (!d.course) { // km markers, start and finish
+      const total = (R[R.length - 1] || [])[3] || 0, every = total > 60000 ? 5000 : total > 25000 ? 2000 : 1000;
+      let next = every;
+      R.forEach((p) => { if (p[3] != null && p[3] >= next) {
+        L.marker([p[0], p[1]], { icon: L.divIcon({ className: "kmk", html: `<span>${Math.round(next / 1000)}</span>`, iconSize: [22, 22] }), keyboard: false, interactive: false }).addTo(extras);
+        next += every; } });
+      L.marker(P[0], { icon: L.divIcon({ className: "mk mk-s", html: "<span></span>", iconSize: [16, 16] }), title: "Start" }).addTo(extras);
+      L.marker(P[P.length - 1], { icon: L.divIcon({ className: "mk mk-f", html: "<span></span>", iconSize: [18, 18] }), title: "Finish" }).addTo(extras);
+    } else drawCourse(d.course, courseLayer);
+    const cur = L.circleMarker(P[0], { radius: 7, color: halo, weight: 2.5, fillColor: fg, fillOpacity: 1, interactive: false });
+    handle.follow = (tOff) => {
+      if (tOff == null) { cur.remove(); return; }
+      let lo = 0, hi = R.length - 1; // the route point nearest in time (route is sorted by time)
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (R[mid][2] < tOff) lo = mid + 1; else hi = mid; }
+      cur.setLatLng(P[lo]); if (!map.hasLayer(cur)) cur.addTo(map);
+    };
+    handle.showLeg = (leg) => {
+      courseLayer.eachLayer((l) => { if (l.options.legHi) courseLayer.removeLayer(l); });
+      if (!leg) { map.fitBounds(L.latLngBounds(P), { padding: [20, 20] }); return; }
+      const pts = R.filter((p) => p[2] >= leg.from_s && p[2] <= leg.to_s).map((p) => [p[0], p[1]]);
+      if (pts.length < 2) return;
+      L.polyline(pts, { color: halo, weight: 9, opacity: 0.9, legHi: true, interactive: false }).addTo(courseLayer);
+      L.polyline(pts, { color: "#0b0b0b", weight: 4.5, opacity: 1, legHi: true, interactive: false }).addTo(courseLayer);
+      map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 17 });
+    };
+    map.fitBounds(L.latLngBounds(P), { padding: [20, 20] });
+  } catch (e) { console.warn("map unavailable", e); $("#map").innerHTML = `<div class="empty">Map unavailable (offline?)</div>`; }
+  if (d.course) wireCourse(d, handle);
+  return handle;
+}
+// IOF overprint, sized as on a 1:10 000 map: circles 75 m across, triangle sides 105 m, finish rings 60 and 90 m
+function drawCourse(c, layer) {
+  const lat0 = c.start[0], k = Math.cos((lat0 * Math.PI) / 180);
+  const toM = ([la, lo]) => [(lo - c.start[1]) * 111320 * k, (la - lat0) * 110540];
+  const toLL = ([x, y]) => [lat0 + y / 110540, c.start[1] + x / (111320 * k)];
+  const st = { color: O_PURPLE, weight: 2.5, opacity: 0.95, fill: false, interactive: false };
+  const pts = [c.start, ...c.controls, c.finish].map(toM);
+  const rad = (i) => (i === 0 ? 45 : i === pts.length - 1 ? 45 : 37.5);
+  const [sx, sy] = pts[0], [nx, ny] = pts[1] || [sx, sy + 1], ang = Math.atan2(ny - sy, nx - sx), R3 = 105 / Math.sqrt(3);
+  L.polygon([0, 1, 2].map((i) => toLL([sx + R3 * Math.cos(ang + (i * 2 * Math.PI) / 3), sy + R3 * Math.sin(ang + (i * 2 * Math.PI) / 3)])), st).addTo(layer);
+  c.controls.forEach((ll, i) => {
+    L.circle(ll, { ...st, radius: 37.5 }).addTo(layer);
+    const [x, y] = pts[i + 1], [px, py] = pts[i], [qx, qy] = pts[i + 2]; // number on the outside of the bend, clear of both legs
+    let ox = (x - px) / (Math.hypot(x - px, y - py) || 1) + (x - qx) / (Math.hypot(x - qx, y - qy) || 1), oy = (y - py) / (Math.hypot(x - px, y - py) || 1) + (y - qy) / (Math.hypot(x - qx, y - qy) || 1);
+    const n = Math.hypot(ox, oy) || 1; ox /= n; oy /= n;
+    L.marker(toLL([x + ox * 62, y + oy * 62]), { icon: L.divIcon({ className: "oc-n", html: `<span>${i + 1}</span>`, iconSize: [28, 22] }), interactive: false, keyboard: false }).addTo(layer);
+  });
+  L.circle(c.finish, { ...st, radius: 30 }).addTo(layer);
+  L.circle(c.finish, { ...st, radius: 45 }).addTo(layer);
+  for (let i = 0; i + 1 < pts.length; i++) { // leg lines, stopping at the symbols
+    const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L0 = Math.hypot(bx - ax, by - ay), ra = i === 0 ? R3 * 0.75 : rad(i), rb = rad(i + 1);
+    if (L0 <= ra + rb + 5) continue;
+    const ux = (bx - ax) / L0, uy = (by - ay) / L0;
+    L.polyline([toLL([ax + ux * ra, ay + uy * ra]), toLL([bx - ux * rb, by - uy * rb])], st).addTo(layer);
+  }
+}
+function courseSection(d) {
+  const c = d.course, L0 = c.legs, eff = (v) => (v == null ? "–" : Math.round(v * 100) + "%");
+  const extra = c.straight_m ? Math.round((c.run_m / c.straight_m - 1) * 100) : null;
+  const costly = L0.filter((l) => l.costly).length;
+  const rows = L0.map((l) => `<tr class="leg${l.costly ? " costly" : ""}" data-leg="${l.n - 1}">
+      <td><button type="button" class="legbtn" aria-label="Show leg ${l.n === 1 ? "start" : l.n - 1} to ${l.to === "F" ? "finish" : l.to} on the map">${l.n === 1 ? "S" : l.n - 1}–${l.to}</button>${l.costly ? ` ${chip("warning", "Costly")}` : ""}</td>
+      <td class="num">${fmt.dur(l.time_s)}</td><td class="num">${fmt.n(l.run_m)} m</td><td class="num">${fmt.n(l.straight_m)} m</td>
+      <td class="num"><span class="effcell"><span class="effbar" style="--w:${(l.efficiency || 0) * 100}%"></span><b>${eff(l.efficiency)}</b></span></td>
+      <td class="num">${l.pace_s_km ? fmt.pace(l.pace_s_km) : "–"}</td><td class="num">${l.hr ?? "–"}</td><td class="num">${isNum(l.climb_m) ? fmt.n(l.climb_m) + " m" : "–"}</td></tr>`).join("");
+  return `<div id="course">${section("Course", `${c.controls.length} controls · pick a leg to see your route`)}
+    <div class="o-sum">
+      <div><b>${eff(c.efficiency)}</b><span>route efficiency</span><em>straight lines ÷ distance run</em></div>
+      <div><b>${isNum(extra) ? "+" + extra + "%" : "–"}</b><span>extra distance</span><em>${fmt.n(c.run_m)} m run for ${fmt.n(c.straight_m)} m of straight lines</em></div>
+      <div><b>${eff(c.median_efficiency)}</b><span>typical leg</span><em>median; 75–90% is a clean leg</em></div>
+      <div><b>${costly}</b><span>costly leg${costly === 1 ? "" : "s"}</span><em>slowest per straight-line km</em></div></div>
+    <div class="card"><div class="scroll"><table class="legs"><thead><tr><th>Leg</th><th class="num">Time</th><th class="num">Ran</th><th class="num">Straight</th>
+      <th class="num">${term("route_eff", "Efficiency")}</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Climb</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="o-foot"><button type="button" class="linkbtn" id="leg-all">Show the whole course</button><button type="button" class="linkbtn" data-otag="false">Not orienteering</button></div></div></div>`;
+}
+function wireCourse(d, mv) {
+  const rows = [...document.querySelectorAll("tr.leg")];
+  const sel = (i) => { rows.forEach((r) => r.classList.toggle("on", Number(r.dataset.leg) === i)); if (mv.showLeg) mv.showLeg(i == null ? null : d.course.legs[i]); };
+  rows.forEach((r) => r.querySelector(".legbtn").addEventListener("click", () => { const i = Number(r.dataset.leg); sel(r.classList.contains("on") ? null : i); $("#map").scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
+  const all = $("#leg-all"); if (all) all.addEventListener("click", () => sel(null));
+}
+
+const exName = (x) => { const t = String(x || "unlabeled").replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
+// A strength session read like a training log: one card per exercise, its sets as chips, the best set's estimated 1RM
+function exerciseCards(sets) {
+  const groups = [];
+  sets.forEach((x) => { const g = groups.find((y) => y.name === x.exercise); if (g) g.sets.push(x); else groups.push({ name: x.exercise, sets: [x] }); });
+  return `<div class="exs">${groups.map((g) => {
+    const e1 = Math.max(0, ...g.sets.filter((x) => x.weight_kg && x.reps && x.reps <= 12).map((x) => e1rmJS(x.weight_kg, x.reps)));
+    const vol = sum(g.sets.map((x) => (x.weight_kg || 0) * (x.reps || 0)));
+    return `<div class="ex"><div class="ex-h"><b>${esc(exName(g.name))}</b><span>${g.sets.length} set${g.sets.length === 1 ? "" : "s"}</span></div>
+      <div class="ex-sets">${g.sets.map((x) => `<span class="setc"><b>${x.reps ?? "–"}</b>${x.weight_kg ? `<i>× ${fmt.n(x.weight_kg, x.weight_kg % 1 ? 1 : 0)} kg</i>` : `<i>reps</i>`}</span>`).join("")}</div>
+      <div class="ex-f">${e1 ? `<span>est. 1RM <b>${fmt.n(e1, 1)} kg</b></span>` : "<span>bodyweight</span>"}${vol ? `<span>${fmt.n(vol)} kg moved</span>` : ""}</div></div>`;
+  }).join("")}</div>`;
+}
+// Splits: columns the watch never filled are dropped; for runs a bar shows each lap's speed against the fastest
+function splitsTable(laps, isRun) {
+  const cols = [["Lap", (l) => l.idx + 1, true], ["Time", (l) => fmt.dur(l.moving_s), true], ["Distance", (l) => fmt.km(l.distance_m), true],
+    [isRun ? "Pace" : "Speed", (l) => (isRun ? fmt.paceSpeed(l.avg_speed) : fmt.n((l.avg_speed || 0) * 3.6, 1) + " km/h"), laps.some((l) => l.avg_speed)],
+    ["Avg HR", (l) => l.avg_hr ?? "–", laps.some((l) => l.avg_hr)], ["Max HR", (l) => l.max_hr ?? "–", laps.some((l) => l.max_hr)],
+    ["Power", (l) => l.avg_power ?? "–", laps.some((l) => l.avg_power)],
+    ["Cadence", (l) => (l.avg_cadence ? (isRun ? l.avg_cadence * 2 : l.avg_cadence) : "–"), laps.some((l) => l.avg_cadence)]].filter((c) => c[2]);
+  const top = Math.max(...laps.map((l) => l.avg_speed || 0));
+  const bar = isRun && top > 0;
+  const tot = sum(laps.map((l) => l.distance_m || 0)), avgPace = tot ? sum(laps.map((l) => l.moving_s || 0)) / (tot / 1000) : 0;
+  const head = cols.map((c) => c[0]), at = head.indexOf("Pace");
+  if (bar) head.splice(at + 1, 0, "");
+  return table(head, laps.map((l) => { const cells = cols.map((c) => c[1](l));
+    if (bar) { const dv = l.avg_speed ? Math.round(1000 / l.avg_speed - avgPace) : null; // + = slower than the run's average pace
+      cells.splice(at + 1, 0, `<span class="lapcell"><span class="lapbar" style="--w:${((l.avg_speed || 0) / top) * 100}%"></span>${isNum(dv) ? `<em class="${dv < 0 ? "delta-up" : dv > 0 ? "delta-down" : ""}">${dv === 0 ? "avg" : (dv > 0 ? "+" : "−") + Math.abs(dv) + " s"}</em>` : ""}</span>`); }
+    return { cells }; }), { numCols: head.map((_, i) => i).filter((i) => i > 0 && !(bar && i === at + 1)) });
 }
 
 // y-range from the 1st-99th percentile with padding, so sensor spikes and dropouts don't flatten the line
@@ -970,6 +1173,8 @@ const e1rmJS = (w, r) => (r > 1 ? (w * (1 + r / 30) + (w * 36) / (37 - r)) / 2 :
 async function renderRunning(app) {
   const [d, ov] = await Promise.all([api("/api/running"), api("/api/overview")]);
   const R = d.runs, P = d.paces;
+  if (!R.length) return emptyPage(app, "running", "Running", "Your engine and your speed", "No runs yet",
+    "Record a run with GPS on your watch and sync. Your paces, race predictions, personal bests and fitness trends build from the first one.");
   const garminPR = (dist) => d.garmin_prs.find((g) => g.sport === "running" && g.kind === "fastest" && Math.abs(g.distance_m - dist) < 2);
   const longest = d.garmin_prs.find((g) => g.sport === "running" && g.kind === "longest");
   const tot = d.lifetime_totals.find((t) => t.sport === "running");
@@ -981,27 +1186,31 @@ async function renderRunning(app) {
     ["Interval", fmt.pace(P.interval), "3–5 min repeats with equal recovery. Raises VO₂max."],
     ["Repetition", fmt.pace(P.repetition), "200–400 m fast reps with full rest. Speed and form."],
   ] : [];
+  const hasGarmin = d.predictions.some((p) => isNum(p.garmin));
+  const two = (k) => R.filter((r) => r.km >= 2 && isNum(r[k]) && r[k] > 0).length >= 2;
+  const FORM = [["cadence", card(term("cadence"), "", canvas("cad", "short")), "cadence"], ["gct_ms", card(term("gct"), "", canvas("gct", "short")), "ground contact"],
+    ["vo_mm", card(term("vo"), "", canvas("vo", "short")), "bounce"], ["step_mm", card("Step length", "", canvas("step", "short")), "step length"]];
+  const formCards = FORM.filter(([k]) => two(k)), formMissing = FORM.filter(([k]) => !two(k)).map((f) => f[2]);
   app.innerHTML = `
     ${phero({ eyebrow: "Running", title: "Your engine and your speed", topic: "running",
       text: `${R.length} run${R.length === 1 ? "" : "s"}${lastRun ? `, the last one on ${fmt.dshort(lastRun.date)}` : ""}. Paces, race predictions and whether your aerobic fitness is moving.`,
       stats: [[fmt.n(d.vdot, 1), term("vdot", "Race fitness"), d.vdot_source ? `from ${fmt.km(d.vdot_source.distance_m, 0)} in ${fmt.dur(d.vdot_source.time_s)}` : ""],
         [fmt.n(lastRun ? lastRun.vo2max : null, 1), term("vo2max"), "watch estimate"],
-        [d.critical_speed ? fmt.paceSpeed(d.critical_speed) : "–", term("cs"), d.d_prime ? `plus ${fmt.n(d.d_prime)} m above it` : ""],
-        [tot ? fmt.n(tot.distance_m / 1000) + "<small>km</small>" : "–", "on this watch", `${tot ? tot.sessions + " runs · " : ""}longest ${longest ? fmt.km(longest.value, 1) : "–"}`]] })}
+        [d.critical_speed ? unit(fmt.paceSpeed(d.critical_speed)) : "–", term("cs"), d.d_prime ? `plus ${fmt.n(d.d_prime)} m above it` : ""],
+        tot ? [fmt.n(tot.distance_m / 1000) + "<small>km</small>", "on this watch", `${tot.sessions} runs${longest ? ` · longest ${fmt.km(longest.value, 1)}` : ""}`]
+          : [unit(fmt.km(sum(R.map((r) => r.km * 1000)), 0)), "run in Zmena", `${R.length} runs`]] })}
     ${insightCard(ov.insights, "running")}
     ${section("Your paces", "per km, from your current race fitness (Daniels)")}
-    <div class="grid g2">
-      ${card("Training paces", "", table(["Zone", "Pace", "Use it for"], paceRows.map((r) => ({ cells: [`<b>${r[0]}</b>`, r[1], `<span class="muted" style="white-space:normal">${r[2]}</span>`] })), { numCols: [1] }))}
-      ${card("Race predictions", "Three independent models — when they agree, trust them",
-        table(["Race", "Zmena (VDOT)", "Riegel", "Garmin"], d.predictions.map((p) => ({ cells: [`<b>${p.label}</b>`, fmt.dur(p.vdot), fmt.dur(p.riegel), fmt.dur(p.garmin)] })), { numCols: [1, 2, 3] }) +
-        `<p class="card-sub" style="margin:12px 0 0">Half and full marathon predictions assume you've done the long-run training for them.</p>`)}
-    </div>
+    ${paceRows.length ? `<div class="zones">${paceRows.map((r, i) => `<div class="zone" style="--zc:var(--seq-${i + 1})"><div class="zn">${["Conversational", "Steady", "Comfortably hard", "Hard", "Fast and relaxed"][i]}</div><b>${r[0]}</b>
+      <div class="zbpm">${r[1]}<small> /km</small></div><p class="muted">${esc(r[2])}</p></div>`).join("")}</div>` : card("", "", `<p class="muted" style="margin:0">Run a hard 3–10 km effort and Zmena sets your paces from it.</p>`)}
+    ${card("Race predictions", `${hasGarmin ? "Three" : "Two"} independent models: when they agree, trust them. Half and full marathon assume you've done the long-run training.`,
+      table(["Race", "Zmena (VDOT)", "Riegel", ...(hasGarmin ? ["Garmin"] : [])], d.predictions.map((p) => ({ cells: [`<b>${p.label}</b>`, fmt.dur(p.vdot), fmt.dur(p.riegel), ...(hasGarmin ? [fmt.dur(p.garmin)] : [])] })), { numCols: hasGarmin ? [1, 2, 3] : [1, 2] }), "preds")}
     ${section("Personal bests", "found anywhere inside your runs, second by second")}
-    ${card("", "", table(["Distance", "Best", "Pace", "Date", "Last 90 days", "Watch record"], d.prs.map((p) => {
-      const g = garminPR(p.distance_m);
-      return { __row: p.best.activity_id, cells: [`<b>${p.label}</b>`, fmt.dur(p.best.time_s), fmt.pace(p.best.time_s / (p.distance_m / 1000)) + " /km", fmt.dshort(p.best.date),
-        p.recent ? fmt.dur(p.recent.time_s) : "–", g ? fmt.dur(g.value) : "–"] };
-    }), { numCols: [1, 2, 4, 5], onclick: go }))}
+    ${d.prs.length ? `<div class="prs">${d.prs.map((p) => { const g = garminPR(p.distance_m), fresh = p.recent && Math.abs(p.recent.time_s - p.best.time_s) < 1;
+      return `<a class="pr t-running" href="#/activity/${p.best.activity_id}"><span class="pr-d">${esc(p.label)}</span><b>${fmt.dur(p.best.time_s)}</b>
+        <span class="pr-p">${fmt.pace(p.best.time_s / (p.distance_m / 1000))} /km · ${fmt.dshort(p.best.date)}</span>
+        <span class="pr-n">${fresh ? `<i class="pr-new">Set in the last 90 days</i>` : `last 90 days ${p.recent ? fmt.dur(p.recent.time_s) : "–"}`}${g ? ` · watch ${fmt.dur(g.value)}` : ""}</span></a>`; }).join("")}</div>`
+      : card("", "", `<p class="muted" style="margin:0">Run 1 km or more with GPS and your best efforts appear here.</p>`)}
     ${section("Is it working?")}
     <div class="grid g2">
       ${card("Aerobic fitness", "Garmin's VO₂max estimate vs what your runs demonstrate (same unit)",
@@ -1011,15 +1220,13 @@ async function renderRunning(app) {
       ${card("Weekly distance", "km per week", canvas("wkm"))}
     </div>
     ${section("Running form", "averages per run · watch measures these from wrist motion")}
-    <div class="grid g4">
-      ${card(term("cadence"), "", canvas("cad", "short"))}${card(term("gct"), "", canvas("gct", "short"))}
-      ${card(term("vo"), "", canvas("vo", "short"))}${card("Step length", "", canvas("step", "short"))}
-    </div>
-    ${section("All runs")}
+    ${formCards.length ? `<div class="grid g4">${formCards.map((f) => f[1]).join("")}</div>` : ""}
+    ${formMissing.length ? `<p class="muted small form-miss">Not measured by your watch: ${esc(formMissing.join(", "))}. These need a chest strap or running pod.</p>` : ""}
+    <details class="fold"><summary><span class="fold-t">All ${R.length} runs</span><span class="fold-s">Pace, grade-adjusted pace, heart rate, efficiency, drift and cadence for every run. Click one to open it.</span></summary>
     ${card("", "", table(["Date", "Distance", "Time", "Pace", "Grade-adj.", "Avg HR", "Efficiency", "HR drift", "Cadence"],
       R.slice().reverse().map((r) => ({ __row: r.id, cells: [fmt.dshort(r.date), fmt.n(r.km, 2) + " km", fmt.dur(r.moving_s), fmt.paceSpeed(r.speed), fmt.paceSpeed(r.gap),
         r.hr ?? "–", fmt.n(r.ef, 2), isNum(r.decoupling) ? fmt.n(r.decoupling, 1) + "%" : "–", fmt.n(r.cadence)] })),
-      { numCols: [1, 2, 3, 4, 5, 6, 7, 8], onclick: go }))}`;
+      { numCols: [1, 2, 3, 4, 5, 6, 7, 8], onclick: go }))}</details>`;
 
   const R2 = R.filter((r) => r.km >= 2); // trend charts skip warm-up fragments and test files
   const lbl = R2.map((r) => fmt.dshort(r.date)), c1 = seriesColor(1);
@@ -1033,16 +1240,18 @@ async function renderRunning(app) {
   R.forEach((r) => { const dt = new Date(r.date + "T12:00:00"); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); const k = dt.toISOString().slice(0, 10); wk[k] = (wk[k] || 0) + r.km; });
   const wkeys = Object.keys(wk).sort();
   chart("wkm", "bar", wkeys.map(fmt.dshort), [bars("Distance", wkeys.map((k) => wk[k]), c1)], options({ yFmt: (v) => fmt.n(v, 0) + " km" }), { dates: wkeys });
-  chart("cad", "line", lbl, [trendLine("Cadence", R2.map((r) => r.cadence), c1)], options({ xMax: 3, yTicks: 4 }), rm);
-  chart("gct", "line", lbl, [trendLine("Ground contact", R2.map((r) => r.gct_ms), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v) + " ms" }), rm);
-  chart("vo", "line", lbl, [trendLine("Bounce", R2.map((r) => r.vo_mm && r.vo_mm / 10), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 1) + " cm" }), rm);
-  chart("step", "line", lbl, [trendLine("Step length", R2.map((r) => r.step_mm && r.step_mm / 1000), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 2) + " m" }), rm);
+  if (two("cadence")) chart("cad", "line", lbl, [trendLine("Cadence", R2.map((r) => r.cadence), c1)], options({ xMax: 3, yTicks: 4 }), rm);
+  if (two("gct_ms")) chart("gct", "line", lbl, [trendLine("Ground contact", R2.map((r) => r.gct_ms), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v) + " ms" }), rm);
+  if (two("vo_mm")) chart("vo", "line", lbl, [trendLine("Bounce", R2.map((r) => r.vo_mm && r.vo_mm / 10), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 1) + " cm" }), rm);
+  if (two("step_mm")) chart("step", "line", lbl, [trendLine("Step length", R2.map((r) => r.step_mm && r.step_mm / 1000), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 2) + " m" }), rm);
 }
 
 // ================================================================== Strength
 async function renderStrength(app) {
   const [d, ov] = await Promise.all([api("/api/strength"), api("/api/overview")]);
   const E = d.exercises, S = d.sessions;
+  if (!S.length) return emptyPage(app, "strength", "Strength", "Every set, every lift", "No strength sessions yet",
+    "Start a Strength activity on your watch and pick the exercise for each set. Estimated 1-rep maxes, weekly volume and your progress per lift appear after the first sync.");
   const totalSets = sum(E.map((e) => e.sets));
   const unl = E.find((e) => e.name === "unlabeled");
   const named = E.filter((e) => e.name !== "unlabeled" && e.e1rm_history.length);
@@ -1060,14 +1269,17 @@ async function renderStrength(app) {
       ${card(term("e1rm", "Strength progression"), `Best estimated 1-rep max per session &nbsp;<select id="ex">${named.map((e) => `<option value="${esc(e.name)}">${esc(e.name.replace(/_/g, " "))}</option>`).join("")}</select>`, canvas("e1rm"))}
       ${card(term("volume", "Weekly volume"), "Tonnes lifted per week", canvas("wvol"))}
     </div>
-    ${section("Exercises", "names as labelled on the watch")}
-    ${card("", "", table(["Exercise", "Sets", "Reps", "Volume", "Heaviest", "Best est. 1RM", "Last done"], E.map((e) => ({
-      cells: [`<b>${esc(e.name.replace(/_/g, " "))}</b>`, e.sets, fmt.n(e.reps), fmt.n(e.volume / 1000, 1) + " t", e.best_weight ? e.best_weight + " kg" : "–",
-        e.best_e1rm ? fmt.n(e.best_e1rm, 1) + " kg" : "–", fmt.dshort(e.last)] })), { numCols: [1, 2, 3, 4, 5] }))}
-    ${section("Sessions")}
+    ${section("Exercises", "names as labelled on the watch · line = best estimated 1RM per session")}
+    <div class="lifts">${E.map((e) => { const h = e.e1rm_history || [], first = h.length ? h[0][1] : null, ch = h.length > 1 ? e.best_e1rm - first : null;
+      return `<div class="lift t-strength${e.name === "unlabeled" ? " unl" : ""}"><div class="lf-h"><b>${esc(e.name === "unlabeled" ? "Unlabeled sets" : exName(e.name))}</b><span>last ${fmt.dshort(e.last)}</span></div>
+        <div class="lf-v">${e.best_e1rm ? `<b>${fmt.n(e.best_e1rm, 1)}<small>kg</small></b><span>best est. 1RM${isNum(ch) && Math.abs(ch) >= 0.5 ? ` · <em class="${ch > 0 ? "delta-up" : "delta-down"}">${fmt.signed(ch, 1)} kg since ${fmt.dshort(h[0][0])}</em>` : ""}</span>`
+          : `<b>${fmt.n(e.reps)}</b><span>reps in total</span>`}</div>
+        ${h.length > 1 ? `<div class="lf-sp">${trendSpark(h.map(([, v]) => v), seriesColor(2), { label: `${exName(e.name)} estimated 1RM over time` })}</div>` : ""}
+        <div class="lf-f"><span>${e.sets} sets · ${fmt.n(e.reps)} reps</span><span>${e.volume ? `${fmt.n(e.volume / 1000, 1)} t` : "bodyweight"}${e.best_weight ? ` · top ${e.best_weight} kg` : ""}</span></div></div>`; }).join("")}</div>
+    <details class="fold"><summary><span class="fold-t">All ${S.length} sessions</span><span class="fold-s">Duration, sets, reps, volume and load for every strength session. Click one to open it.</span></summary>
     ${card("", "", table(["Date", "Duration", "Sets", "Reps", "Volume", "Avg HR", "Load"], S.slice().reverse().map((s) => ({
       __row: s.id, cells: [fmt.dshort(s.date), fmt.n(s.min) + " min", s.sets ?? "–", s.reps ?? "–", s.volume ? fmt.n(s.volume) + " kg" : "–", s.hr ?? "–", fmt.n(s.load)] })),
-      { numCols: [1, 2, 3, 4, 5, 6], onclick: go }))}`;
+      { numCols: [1, 2, 3, 4, 5, 6], onclick: go }))}</details>`;
   const drawEx = () => {
     charts = charts.filter((c) => { if (c.canvas.id === "e1rm") { c.destroy(); return false; } return true; });
     const e = named.find((x) => x.name === $("#ex").value);
@@ -1082,7 +1294,7 @@ async function renderStrength(app) {
 
 // ================================================================== Recovery
 async function renderHealth(app) {
-  const [d, ov] = await Promise.all([api("/api/health"), api("/api/overview")]);
+  const [d, ov, rec] = await Promise.all([api("/api/health"), api("/api/overview"), api("/api/recovery")]);
   const D = d.days, last = D[D.length - 1] || {}, I = d.intraday;
   const stageColors = { deep: css("--seq-5"), light: css("--seq-2"), rem: css("--series-7"), awake: css("--series-4") };
   const st = last.sleep_stages || {};
@@ -1110,7 +1322,7 @@ async function renderHealth(app) {
   const night = NIGHT.filter((x) => x[2]), missing = NIGHT.filter((x) => !x[2]).map((x, i) => (i ? x[0] : x[0][0].toUpperCase() + x[0].slice(1)));
 
   app.innerHTML = `
-    ${phero({ eyebrow: "Recovery", title: "Sleep, HRV and stress", topic: "recovery",
+    ${phero({ eyebrow: "Recovery", title: "Sleep, HRV and the last 1%", topic: "recovery",
       text: `Your watch keeps only about the last day of this data; Zmena keeps it all. Sync every day or two: ${D.length} day${D.length === 1 ? "" : "s"} collected so far.`,
       stats: [[(last.hrv ?? "–") + "<small>ms</small>", term("hrv", "overnight HRV"), (hrvLevel ? chip(...hrvLevel) : "") + (last.hrv_baseline ? ` normal ${last.hrv_baseline[0]}–${last.hrv_baseline[1]}` : "")],
         [(last.rhr ?? "–") + "<small>bpm</small>", term("rhr"), isNum(rhrDiff) ? `${fmt.signed(rhrDiff)} vs 7-day average` : ""],
@@ -1121,8 +1333,13 @@ async function renderHealth(app) {
     ${night.length ? `<div class="grid g2">${night.map((x) => x[1]).join("")}</div>` : ""}
     ${missing.length ? `<div class="card nodata"><span class="sbadge off">${glyph("rest")}</span><div><b>${night.length ? "Not recorded last night" : "No overnight data yet"}</b>
       <p class="muted">${esc(missing.join(", "))}. ${night.length ? "The watch records these only when it's worn overnight and synced the next day." : "Wear the watch to sleep, then sync in the morning: sleep stages, overnight HRV, heart rate and stress appear here."}</p></div></div>` : ""}
-    ${multi && trends.length ? section("Trends") + `<div class="grid g2">${trends.map((t) => t[1]).join("")}</div>` : ""}`;
+    ${section("Recovery practices", "Sauna, cold, mobility, massage, breathing")}
+    <div id="rp"></div>
+    ${multi && trends.length ? section("Trends") + `<div class="grid g2">${trends.map((t) => t[1]).join("")}</div>` : ""}
+    ${section("What each practice does", "Graded like the Library: what it helps, what it doesn't, and what we're unsure of")}
+    ${practiceEvidence(rec)}`;
 
+  mountPractices(rec);
   const tl = (arr) => arr.map(([t]) => fmt.hm(t));
   if (has("hr")) chart("ihr", "line", tl(I.hr), [line("Heart rate", I.hr.map(([, v]) => v), c1)], options({ yFmt: (v) => fmt.n(v) + " bpm", yTicks: 4 }));
   if (has("stress")) chart("istress", "bar", tl(I.stress), [{ ...bars("Stress", I.stress.map(([, v]) => v), c1), borderRadius: 1 }], options({ max: 100, yTicks: 4 }));
@@ -1146,6 +1363,104 @@ async function renderHealth(app) {
     if (seen("sleep_score")) chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }), dm);
     if (seen("stress")) chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }), dm);
   }
+}
+
+// ================================================================== recovery practices
+// Fixed colour per practice. The stacking order was checked with the palette validator: no two neighbours
+// confusable with colour-blindness, in light or dark. Breathwork keeps its sport colour; mobility shares yoga's.
+const PRACTICES = [
+  { key: "sauna", slot: 8, glyph: "sauna", def: 20 }, { key: "cold", slot: 1, glyph: "cold", def: 10 },
+  { key: "breathwork", slot: 3, glyph: "breathing", def: 10 }, { key: "mobility", slot: 4, glyph: "yoga", def: 15 },
+  { key: "soft_tissue", slot: 5, glyph: "roller", def: 10 }];
+const practiceBadge = (k) => { const p = PRACTICES.find((x) => x.key === k) || PRACTICES[0];
+  return `<span class="sbadge" style="--sc:var(--series-${p.slot})">${glyph(p.glyph)}</span>`; };
+const isoDay = (dt) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+let rpChart = null;
+
+function practiceName(R, k) { return (R.practices.items.find((p) => p.kind === k) || {}).name || k; }
+
+function practicesBody(R) {
+  const S = R.summary, now = new Date(), today = isoDay(now), min = isoDay(new Date(now.getTime() - 364 * 864e5));
+  const any = Object.values(S.minutes).some((v) => v.some((x) => x > 0));
+  const quick = `<div class="rq">
+    <div class="rq-kinds" role="group" aria-label="Practice">${PRACTICES.map((p, i) => `<button type="button" class="rq-k" data-k="${p.key}" aria-pressed="${!i}">${practiceBadge(p.key)}<span>${esc(practiceName(R, p.key))}</span></button>`).join("")}</div>
+    <div class="rq-row"><span class="rq-l" id="rq-ml">Minutes</span><div class="rq-seg" role="group" aria-labelledby="rq-ml">${[5, 10, 15, 20, 30].map((m) => `<button type="button" data-m="${m}" aria-pressed="false">${m}</button>`).join("")}</div>
+      <input id="rq-min" type="number" min="1" max="240" step="1" inputmode="numeric" aria-labelledby="rq-ml"></div>
+    <div class="rq-row"><label class="rq-l" for="rq-date">When</label><input id="rq-date" type="date" min="${min}" max="${today}" value="${today}"></div>
+    <div class="rq-row rq-go"><button class="btn" id="rq-go" type="button">Log it</button><span class="rq-msg small" role="status"></span></div></div>`;
+  const tot7 = sum(Object.values(S.last7)), wk = PRACTICES.filter((p) => S.last7[p.key] > 0);
+  const watch = S.watch_kinds.length ? `Yoga and breathwork from your watch count automatically.` : `Yoga and breathwork recorded on your watch count automatically.`;
+  const tips = R.advice.map((a) => `<div class="rp-tip">${practiceBadge(a.kind)}<p>${esc(a.text)}</p>${gradeBadge(a.grade, R.practices.grades)}</div>`).join("");
+  const log = R.log.length ? `<details class="fold"><summary><span class="fold-t">Your log</span><span class="fold-s">${R.log.length} entr${R.log.length === 1 ? "y" : "ies"} in 8 weeks · ${esc(watch)}</span></summary>
+    <div class="card"><ul class="rp-log">${R.log.map((e) => `<li>${practiceBadge(e.kind)}<b>${esc(practiceName(R, e.kind))}</b><span>${fmt.n(e.minutes)} min</span><span class="muted">${esc(fmt.dshort(e.date))}</span>
+      <button type="button" class="cbtn" data-del="${esc(e.id)}" aria-label="Delete ${esc(practiceName(R, e.kind))}, ${esc(fmt.dshort(e.date))}" title="Delete">×</button></li>`).join("")}</ul></div></details>` : "";
+  return `<div class="rp-order">${glyph("rest")}<p><b>Sleep and food come first.</b> ${esc(R.practices.order.replace(/^Sleep and food[^.]*\.\s*/, ""))}</p></div>
+    <div class="grid ${any ? "g2" : ""}">
+      ${card("Log a session", "What the watch can't see: a sauna, a cold plunge, a stretch.", quick)}
+      ${any ? card("Last 8 weeks", tot7 ? `${fmt.n(tot7)} min in the last 7 days${wk.length ? ": " + wk.map((p) => esc(practiceName(R, p.key)).toLowerCase()).join(", ") : ""}` : "Minutes per week, your log and the watch together", canvas("rpw")) : ""}
+    </div>
+    ${tips ? `<div class="rp-tips">${tips}</div>` : ""}${log}`;
+}
+
+function practiceEvidence(R) {
+  const S = R.summary;
+  return `<div class="prcs">${PRACTICES.map(({ key, slot }) => { const p = R.practices.items.find((x) => x.kind === key); if (!p) return "";
+    const mine = S.last28[key];
+    return `<article class="prc" style="--sc:var(--series-${slot})"><header>${practiceBadge(key)}<h3>${esc(p.name)}</h3>${gradeBadge(p.grade, R.practices.grades)}</header>
+      <p class="prc-claim">${esc(p.claim)}</p>
+      <dl><div><dt>Dose</dt><dd>${esc(p.dose)}</dd></div><div><dt>When</dt><dd>${esc(p.timing)}</dd></div></dl>
+      ${p.caveat ? `<p class="prc-cav"><b>What's uncertain.</b> ${esc(p.caveat)}</p>` : ""}
+      <footer><span class="prc-you">${mine ? `You: <b>${fmt.n(mine)} min</b> in 28 days` : "Not in your last 28 days"}</span>
+        <details class="prc-src"><summary>${p.sources.length} stud${p.sources.length === 1 ? "y" : "ies"}</summary><ul>${p.sources.map((s) =>
+          `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.cite)}</a><span>${esc(s.finding)}</span></li>`).join("")}</ul></details></footer></article>`; }).join("")}</div>`;
+}
+
+function mountPractices(R, msgText = "") {
+  const box = $("#rp");
+  if (!box) return;
+  if (rpChart && charts.includes(rpChart)) { charts = charts.filter((c) => c !== rpChart); rpChart.destroy(); }
+  rpChart = null;
+  box.innerHTML = practicesBody(R);
+  const S = R.summary, used = PRACTICES.filter((p) => S.minutes[p.key].some((x) => x > 0));
+  if (used.length) rpChart = chart("rpw", "bar", S.weeks.map(fmt.dshort), used.map((p) => bars(practiceName(R, p.key), S.minutes[p.key], seriesColor(p.slot), true)),
+    options({ stacked: true, legend: used.length > 1, yFmt: (v) => fmt.n(v) + " min", tipTitle: (it) => `Week of ${it[0].label}` }));
+  const q = box.querySelector(".rq"), minIn = $("#rq-min"), msg = box.querySelector(".rq-msg"), go = $("#rq-go");
+  let kind = PRACTICES[0].key;
+  const pressMin = () => q.querySelectorAll("[data-m]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.m) === Number(minIn.value))));
+  const setMin = (m) => { minIn.value = m; pressMin(); };
+  setMin(PRACTICES[0].def);
+  if (msgText) { msg.textContent = msgText; msg.classList.add("ok"); }
+  q.querySelectorAll(".rq-k").forEach((b) => b.addEventListener("click", () => {
+    kind = b.dataset.k;
+    q.querySelectorAll(".rq-k").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    setMin(PRACTICES.find((p) => p.key === kind).def);
+  }));
+  q.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => setMin(b.dataset.m)));
+  minIn.addEventListener("input", pressMin);
+  go.addEventListener("click", async () => {
+    const day = $("#rq-date").value, mins = Number(minIn.value);
+    msg.classList.remove("ok", "bad");
+    if (!(mins >= 1 && mins <= 240)) { msg.textContent = "Minutes: 1 to 240."; msg.classList.add("bad"); minIn.focus(); return; }
+    go.disabled = true;
+    const res = await post("/api/recovery/log", { kind, minutes: mins, date: day || undefined }).catch(() => null);
+    if (!res || !res.ok) {
+      go.disabled = false;
+      const e = res ? await res.json().catch(() => ({})) : {};
+      msg.textContent = `Not saved: ${e.detail || "Zmena isn't running"}.`; msg.classList.add("bad"); return;
+    }
+    const fresh = await api("/api/recovery");
+    const when = day === isoDay(new Date()) ? "today" : fmt.dshort(day);
+    mountPractices(fresh, `Logged: ${practiceName(fresh, kind).toLowerCase()}, ${fmt.n(mins)} min, ${when}.`);
+    const k = $(`#rp .rq-k[data-k="${kind}"]`); if (k) k.click();
+    $("#rq-go").focus({ preventScroll: true });
+  });
+  box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    const res = await post(`/api/recovery/log/${encodeURIComponent(b.dataset.del)}`, null, "DELETE").catch(() => null);
+    if (!res || !res.ok) { b.disabled = false; return; }
+    mountPractices(await api("/api/recovery"), "Deleted.");
+    const f = $("#rp details.fold"); if (f) f.open = true;
+  }));
 }
 
 // ================================================================== Nutrition
@@ -1266,7 +1581,7 @@ async function renderTraining(app) {
 // The glossary in the order you meet it; every G key is listed once (checked in the browser test)
 const GLOSS_GROUPS = [
   ["Readiness and load", "hybrid", ["readiness", "fitness", "fatigue", "form", "acwr", "load", "te", "trimp", "recovery"]],
-  ["Running", "running", ["vo2max", "vdot", "cs", "ef", "decoupling", "gap", "ngp", "if", "pc", "cadence", "gct", "vo", "vr"]],
+  ["Running", "running", ["vo2max", "vdot", "cs", "ef", "decoupling", "gap", "ngp", "if", "pc", "cadence", "gct", "vo", "vr", "route_eff"]],
   ["Strength", "strength", ["e1rm", "volume"]],
   ["Recovery", "recovery", ["hrv", "rhr"]],
   ["Nutrition", "nutrition", ["balance", "protein"]],
