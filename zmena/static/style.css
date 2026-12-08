@@ -232,3 +232,37 @@ details.data .scroll { max-height: 280px; overflow: auto; margin-top: 6px; }
 .steps { margin: 8px 0 0; padding-left: 20px; color: var(--text-secondary); }
 .steps li { margin: 4px 0; }
 code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-size: 13.5px; }
+
+/* ---------- profile / athlete shape */
+.btn { font: inherit; font-size: 14px; font-weight: 600; background: var(--accent); color: #fff; border: 0;
+  border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+.btn:hover { filter: brightness(1.08); }
+.small { font-size: 12px; }
+.radar-wrap { max-width: 520px; margin: 0 auto; }
+.radar-wrap svg { display: block; overflow: visible; }
+.arche .label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.arche .name { font-size: 30px; font-weight: 750; letter-spacing: -0.02em; margin: 4px 0 6px; }
+.arche p { margin: 4px 0 0; color: var(--text-primary); line-height: 1.5; }
+.arche .overall { display: flex; align-items: baseline; gap: 10px; margin: 16px 0; }
+.arche .overall .big { font-size: 34px; font-weight: 750; }
+.arche .focus { background: var(--accent-soft); border-radius: 10px; padding: 12px 14px; margin-top: 4px; }
+.arche .focus .label { color: var(--accent); }
+.arche .btn { margin-top: 20px; }
+.axis-rows { display: grid; }
+.axis-row { display: grid; grid-template-columns: 150px 52px 1fr 76px 140px; gap: 16px; align-items: center;
+  padding: 14px 0; border-top: 1px solid var(--border); }
+.axis-row:first-child { border-top: 0; padding-top: 4px; }
+.axis-row .nm b { display: block; font-size: 15.5px; }
+.axis-row .tier { color: var(--text-secondary); font-size: 13px; }
+.axis-row .sc { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; text-align: right; }
+.axis-row .bar .meter { margin: 0 0 6px; height: 8px; border-radius: 4px; }
+.axis-row .bar .meter > span { border-radius: 4px; }
+.axis-row .d { font-size: 13.5px; color: var(--text-secondary); line-height: 1.45; }
+.axis-row .ref { margin-top: 4px; }
+.axis-row .ch { text-align: right; font-variant-numeric: tabular-nums; }
+.conf { font-size: 12px; color: var(--text-tertiary); border-bottom: 1px dotted var(--text-tertiary); cursor: help; }
+.conf.c-low, .conf.c-none { color: var(--text-secondary); }
+.inline-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.inline-form input { font: inherit; width: 110px; margin-left: 8px; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+@media (max-width: 1150px) { .axis-row { grid-template-columns: 120px 44px 1fr 64px; } .axis-row .sp { display: none; } }

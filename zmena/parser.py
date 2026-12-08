@@ -133,6 +133,7 @@ def parse_fit(path: Path) -> ParsedActivity:
             out.profile.update({k: v for k, v in {
                 "gender": _str(f.get("gender")), "weight_kg": f.get("weight"),
                 "height_m": f.get("height"), "rhr_setting": f.get("resting_heart_rate"),
+                "birth_year": _birth_year(f.get("unknown_41")),
             }.items() if v is not None})
 
         elif name == "unknown_140":
@@ -216,6 +217,19 @@ def parse_fit(path: Path) -> ParsedActivity:
     if not s.get("start_time_t") and out.records:
         s["start_time_t"] = out.records[0]["t"]
     return out
+
+
+def _birth_year(v):
+    """Undocumented user_profile field 41 looks like the birth date as Unix seconds.
+    Only the year is kept; implausible values are ignored. Users can override it in settings."""
+    if not isinstance(v, int):
+        return None
+    import datetime
+    try:
+        year = datetime.datetime.fromtimestamp(v, datetime.timezone.utc).year
+    except (OverflowError, OSError, ValueError):
+        return None
+    return year if 1920 <= year <= datetime.date.today().year - 10 else None
 
 
 def _str(v):

@@ -1,4 +1,4 @@
-/* Zmena dashboard — vanilla JS + Chart.js + Leaflet
+﻿/* Zmena dashboard — vanilla JS + Chart.js + Leaflet
    Principles: answer first, plain words (science one hover away), every number gets a verdict. */
 "use strict";
 
@@ -262,7 +262,7 @@ const V = {
 
 // ================================================================== router & theme
 const routes = { "": renderToday, today: renderToday, activities: renderActivities, activity: renderActivity,
-  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining };
+  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile };
 async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
   document.querySelectorAll("nav a").forEach((a) =>
@@ -804,6 +804,154 @@ async function renderTraining(app) {
     ${section("How Zmena measures you")}
     ${card("", "", `<div class="verdicts">${Object.keys(G).map((key) => verdictRow(`<b style="color:var(--text-primary)">${esc(G[key][0])}</b>`, "", null, `${esc(G[key][1])} <br><span style="opacity:.8">${esc(G[key][2])}</span>`)).join("")}</div>`)}
   </div>`;
+}
+
+// ================================================================== Profile (athlete shape)
+/* Radar drawn as plain SVG so the page and the downloadable card share one renderer.
+   Colours are passed in resolved (not CSS vars) so the SVG also works as a standalone image. */
+function radarSVG(d, c, { size = 460, labels = true, hover = true, compare = true, attrs = 'width="100%"' } = {}) {
+  const n = d.axes.length, cx = size / 2, cy = size / 2 + 4, R = size * 0.335;
+  const ang = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+  const pt = (i, v) => [cx + Math.cos(ang(i)) * R * (v / 100), cy + Math.sin(ang(i)) * R * (v / 100)];
+  const poly = (vals) => vals.map((v, i) => pt(i, v ?? 0).map((x) => x.toFixed(1)).join(",")).join(" ");
+  let s = `<svg viewBox="0 0 ${size} ${size}" ${attrs} role="img" aria-label="Athlete shape radar chart" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">`;
+  for (const ring of [20, 40, 60, 80, 100]) s += `<polygon points="${poly(d.axes.map(() => ring))}" fill="none" stroke="${c.grid}" stroke-width="${ring === 100 ? 1.5 : 1}"/>`;
+  d.axes.forEach((_, i) => { const [x, y] = pt(i, 100); s += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${c.grid}"/>`; });
+  const now = d.axes.map((k) => d.now[k].score), then = d.axes.map((k) => d.then[k].score);
+  if (compare && then.some(isNum)) { // only edges between two known scores: a missing past score is not a zero
+    let path = "";
+    then.forEach((v, i) => {
+      const j = (i + 1) % n;
+      if (isNum(v) && isNum(then[j])) { const [x0, y0] = pt(i, v), [x1, y1] = pt(j, then[j]); path += `M${x0.toFixed(1)},${y0.toFixed(1)}L${x1.toFixed(1)},${y1.toFixed(1)}`; }
+    });
+    s += `<path d="${path}" fill="none" stroke="${c.then}" stroke-width="1.75" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+  }
+  s += `<polygon points="${poly(now)}" fill="${alpha(c.accent, 0.2)}" stroke="${c.accent}" stroke-width="2.25" stroke-linejoin="round"/>`;
+  for (const ring of [20, 40, 60, 80]) { // ring values sit on a surface-coloured halo so lines never cut them
+    const [x, y] = pt(0, ring);
+    s += `<text x="${x + 6}" y="${y + 4}" font-size="10.5" fill="${c.text3}" stroke="${c.surface}" stroke-width="3" paint-order="stroke">${ring}</text>`;
+  }
+  d.axes.forEach((k, i) => {
+    const a = d.now[k], [x, y] = pt(i, a.score ?? 0), low = a.confidence === "low" || a.score == null;
+    s += `<circle cx="${x}" cy="${y}" r="5" fill="${low ? c.surface : c.accent}" stroke="${low ? c.accent : c.surface}" stroke-width="2"/>`;
+    if (hover) {
+      const ch = d.changes[k];
+      const tip = `${d.labels[k]}: ${a.score ?? "no data"}${a.tier ? " (" + a.tier + ")" : ""}` +
+        (isNum(d.then[k].score) ? ` · ${d.weeks_back} weeks ago ${d.then[k].score}` : "") + (isNum(ch) && ch ? ` (${fmt.signed(ch)})` : "") + ` · ${a.detail}`;
+      s += `<circle cx="${x}" cy="${y}" r="16" fill="transparent" data-tip="${esc(tip)}" style="cursor:default"/>`;
+    }
+    if (!labels) return;
+    const [lx, ly] = pt(i, 122), cos = Math.cos(ang(i));
+    const anchor = Math.abs(cos) < 0.2 ? "middle" : cos > 0 ? "start" : "end";
+    const top = ly < cy - R * 0.5 ? -16 : ly > cy + R * 0.5 ? 6 : -6;
+    const flag = a.score == null ? "no data" : low ? "low data" : "";
+    s += `<g ${hover ? `data-tip="${esc(a.reference)}"` : ""}><text x="${lx}" y="${ly + top}" text-anchor="${anchor}" font-size="13" fill="${c.text2}" font-weight="600">${esc(d.labels[k])}</text>` +
+      `<text x="${lx}" y="${ly + top + 24}" text-anchor="${anchor}" font-size="22" font-weight="750" fill="${a.score == null ? c.text3 : c.text}">${a.score ?? "–"}` +
+      (flag ? `<tspan font-size="11.5" font-weight="500" fill="${c.text3}" dx="6">${flag}</tspan>` : "") + `</text></g>`;
+  });
+  return s + "</svg>";
+}
+const radarColors = () => ({ grid: css("--grid"), text: css("--text-primary"), text2: css("--text-secondary"), text3: css("--text-tertiary"),
+  accent: css("--accent"), then: css("--text-tertiary"), surface: css("--surface-1") });
+
+function sparkSVG(vals, color, w = 132, h = 34) { // single series, gaps stay gaps
+  const pts = vals.map((v, i) => [i * (w - 4) / Math.max(1, vals.length - 1) + 2, isNum(v) ? h - 3 - (v / 100) * (h - 6) : null]);
+  let dpath = "", pen = false;
+  for (const [x, y] of pts) { if (y == null) { pen = false; continue; } dpath += `${pen ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`; pen = true; }
+  const last = [...pts].reverse().find((p) => p[1] != null);
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><line x1="0" x2="${w}" y1="${h - 3 - 0.5 * (h - 6)}" y2="${h - 3 - 0.5 * (h - 6)}" stroke="var(--grid)" stroke-dasharray="2 3"/>` +
+    `<path d="${dpath}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+    (last ? `<circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="${color}" stroke="var(--surface-1)" stroke-width="1.5"/>` : "") + "</svg>";
+}
+
+const CONF = { high: "Plenty of data", medium: "Some data", low: "Very little data", none: "No data yet" };
+
+async function renderProfile(app) {
+  const d = await api("/api/athlete");
+  const ctx = d.context, c = radarColors();
+  const known = d.axes.filter((k) => isNum(d.changes[k]));
+  const mover = known.length ? known.reduce((a, b) => (Math.abs(d.changes[b]) > Math.abs(d.changes[a]) ? b : a)) : null;
+  const moverText = mover && Math.abs(d.changes[mover]) >= 3
+    ? `<b>${d.labels[mover]}</b> ${d.changes[mover] > 0 ? "rose" : "fell"} ${Math.abs(d.changes[mover])} points (${d.then[mover].score} → ${d.now[mover].score}). <span class="muted">${esc(d.now[mover].detail)}</span>`
+    : "Your shape has held steady.";
+
+  const rows = d.axes.map((k) => {
+    const a = d.now[k], ch = d.changes[k], h = d.history[k];
+    const first = h.find(isNum), last = [...h].reverse().find(isNum);
+    return `<div class="axis-row">
+      <div class="nm"><b>${d.labels[k]}</b><span class="tier">${a.tier || "—"}</span></div>
+      <div class="sc">${a.score ?? "–"}</div>
+      <div class="bar"><div class="meter"><span style="width:${a.score ?? 0}%"></span></div>
+        <div class="d">${esc(a.detail)}</div>
+        <div class="ref"><span class="conf c-${a.confidence}" data-tip="${esc(a.reference)}">${CONF[a.confidence]}</span></div></div>
+      <div class="ch">${isNum(ch) ? (ch === 0 ? `<span class="muted">±0</span>` : `<span class="${ch > 0 ? "delta-up" : "delta-down"}">${ch > 0 ? "▲" : "▼"} ${Math.abs(ch)}</span>`) : `<span class="muted">–</span>`}
+        <div class="muted small">vs ${d.weeks_back} wk</div></div>
+      <div class="sp" data-tip="${esc(`${d.labels[k]}, last 6 months: ${first ?? "–"} → ${last ?? "–"}`)}">${sparkSVG(h, c.accent)}</div>
+    </div>`;
+  }).join("");
+
+  app.innerHTML = `
+    ${head("Your athlete shape", "Six scores from 0 to 100 that show what kind of athlete you are, and how that is changing")}
+    <div class="grid g-2-1">
+      ${card("", "", `<div class="radar-wrap">${radarSVG(d, c)}</div>` +
+        legend([[c.accent, "Now"], [c.then, `${d.weeks_back} weeks ago (${fmt.dshort(d.then_date)}), dashed`]]))}
+      <div class="card arche">
+        <div class="label">Your type</div>
+        <div class="name">${esc(d.archetype.name)}</div>
+        <p>${esc(d.archetype.line)}</p>
+        <div class="overall"><span class="big">${d.overall ?? "–"}</span><span class="muted">average of the six scores</span></div>
+        ${d.focus ? `<div class="focus"><div class="label">Focus next: ${esc(d.focus.label)}</div><p>${esc(d.focus.text)}</p></div>` : ""}
+        <div class="label" style="margin-top:18px">Biggest change in ${d.weeks_back} weeks</div>
+        <p>${moverText}</p>
+        <button class="btn" id="share-btn" type="button">Download share card</button>
+      </div>
+    </div>
+    ${section("The six scores", "hover a score's data label to see what it's compared against")}
+    ${card("", "", `<div class="axis-rows">${rows}</div>`)}
+    ${section("Compared with")}
+    ${card("", "", `<p style="margin:0 0 12px">Engine and Speed compare you with <b>${ctx.male ? "men" : "women"} ${esc(ctx.age_band)}</b>
+      ${ctx.birth_year ? `(birth year ${ctx.birth_year}, from ${ctx.birth_year_source === "you" ? "your setting" : "your watch profile"})` : ""}.
+      Strength uses your watch weight (${fmt.n(ctx.weight_kg, 1)} kg).</p>
+      <form id="by-form" class="inline-form"><label>Birth year <input id="by" type="number" min="1920" max="${new Date().getFullYear() - 10}" value="${ctx.birth_year ?? ""}"></label>
+      <button class="btn" type="submit">Save</button><span id="by-msg" class="muted"></span></form>`)}`;
+
+  $("#by-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = $("#by").value;
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ birth_year: v ? Number(v) : null }) });
+    $("#by-msg").textContent = r.ok ? "Saved." : "Could not save.";
+    if (r.ok) setTimeout(route, 400);
+  });
+  $("#share-btn").addEventListener("click", () => downloadShareCard(d));
+}
+
+function downloadShareCard(d) { // 1200×630 PNG, always light so it reads anywhere
+  const c = { grid: "#e4e6ea", text: "#15171a", text2: "#545a64", text3: "#7a808a", accent: "#257de0", then: "#9aa0a8", surface: "#ffffff" };
+  const W = 1200, H = 630;
+  const lines = d.axes.map((k, i) => `<text x="700" y="${292 + i * 44}" font-size="22" fill="${c.text2}">${esc(d.labels[k])}</text>
+    <text x="1100" y="${292 + i * 44}" font-size="22" font-weight="700" text-anchor="end" fill="${c.text}">${d.now[k].score ?? "–"}</text>`).join("");
+  const radar = radarSVG(d, c, { size: 560, hover: false, attrs: `x="40" y="40" width="560" height="560"` });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
+    <rect width="${W}" height="${H}" fill="#f4f5f7"/><rect x="20" y="20" width="${W - 40}" height="${H - 40}" rx="28" fill="#fff"/>
+    ${radar}
+    <text x="700" y="120" font-size="20" fill="${c.text3}" letter-spacing="1">MY ATHLETE SHAPE</text>
+    <text x="700" y="180" font-size="54" font-weight="750" fill="${c.text}" letter-spacing="-1">${esc(d.archetype.name)}</text>
+    <text x="700" y="226" font-size="22" fill="${c.text2}">Average ${d.overall ?? "–"} · ${esc(new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</text>
+    ${lines}
+    <g transform="translate(700 560)"><rect width="30" height="30" rx="9" fill="${c.accent}"/>
+      <path d="M8.9 9.8H20.6L9.4 20.1h6.7L21.7 14.3" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21.7" cy="14.3" r="2.3" fill="#fff"/>
+      <text x="42" y="23" font-size="24" font-weight="750" letter-spacing="-0.8" fill="${c.text}">zmena</text>
+      <text x="400" y="22" font-size="18" text-anchor="end" fill="${c.text3}">see what's changing</text></g>
+  </svg>`;
+  const img = new Image();
+  img.onload = () => {
+    const cv = document.createElement("canvas"); cv.width = W * 2; cv.height = H * 2;
+    const g = cv.getContext("2d"); g.scale(2, 2); g.drawImage(img, 0, 0);
+    const a = document.createElement("a"); a.download = "zmena-athlete-shape.png"; a.href = cv.toDataURL("image/png"); a.click();
+  };
+  img.onerror = () => alert("Sorry, the share card could not be drawn in this browser.");
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
 route();

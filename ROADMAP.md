@@ -41,11 +41,20 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] MacroFactor import (export file): calories, macros, weight, trend weight, expenditure
 - [x] Nutrition & body page: energy balance, protein per kg, weight trend vs training
 
+### Sprint 1.5: "Athlete shape" (done 2026-12-08)
+- [x] Profile page: six-axis hexagon (Engine, Speed, Strength, Volume, Consistency, Recovery), each 0–100 with its reference and a data-confidence label
+- [x] Now vs 8 weeks ago overlay, 6-month sparkline per axis, "biggest change" callout
+- [x] Athlete type (archetype) and one "focus next" recommendation from the weakest well-measured axis
+- [x] Downloadable 1200×630 share card (PNG)
+- [x] Birth-year setting (kept in `data/settings.json`, survives rebuilds); default decoded from the watch profile
+- [ ] Next: a compact shape card on Today; per-sport shapes (runner vs lifter); goal shape ("where I want to be") overlay
+
 ### Sprint 2: "Close the strength gap"
 - [ ] Workout-app import (MacroFactor Workouts / CSV): exercise names, sets, reps, load, RIR
 - [ ] Merge app sets with watch sessions by time, so watch HR plus app exercise names gives fully labelled lifts
 - [ ] Muscle-group volume per week vs the 10–20 hard-set guideline
 - [ ] Progression alerts (stalled lifts, new e1RM PRs)
+- [ ] Strength axis uses labelled lifts from the app import: today 55% of sets are unlabelled, so the axis is marked "some data"
 
 ### Sprint 3: "Coach mode"
 - [ ] Weekly plan suggestion from readiness, form and goals
@@ -64,3 +73,4 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** Local-first Python + SQLite + web UI. The DB is derived from archived FIT files, so it can always be rebuilt.
 - **2026-12-08** MacroFactor has no public API, so we import its in-app data export. The importer matches columns by name so format changes don't break it.
 - **2026-12-08** Renamed fitlog to Zmena (Slovak for *change*). Package `zmena`, command `python -m zmena`, database `data/zmena.db`.
+- **2026-12-08** Athlete shape scores are percentiles where real population norms exist (VO₂max and VDOT vs Cooper Institute tables by age and sex) and anchored scales elsewhere (strength standards, WHO activity guideline). Every axis shows its reference and confidence; no axis is invented when data is missing.

@@ -4,13 +4,14 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import Body, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import DATA_DIR, DB_PATH
 from . import science as sci
-from . import insights, nutrition, trends
+from . import athlete, insights, nutrition, trends
+from . import settings as user_settings
 from .analytics import athlete_profile, current_vdot
 from .db import connect
 from .fitutil import local_date
@@ -132,6 +133,19 @@ async def import_nutrition_upload(file: UploadFile):
     if not result["sheets"]:
         dest.unlink(missing_ok=True)
     return result
+
+
+@app.get("/api/athlete")
+def athlete_api():
+    return athlete.athlete(db())
+
+
+@app.post("/api/settings")
+def settings_api(values: dict = Body(...)):
+    try:
+        return user_settings.update(values)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.get("/api/science")
