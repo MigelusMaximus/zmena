@@ -1,0 +1,21 @@
+# Environment
+.venv/
+__pycache__/
+*.pyc
+.env
+
+# Personal training and health data: never commit
+data/
+*.fit
+*.FIT
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+*.csv
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

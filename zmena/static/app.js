@@ -1,0 +1,809 @@
+/* Zmena dashboard — vanilla JS + Chart.js + Leaflet
+   Principles: answer first, plain words (science one hover away), every number gets a verdict. */
+"use strict";
+
+// ================================================================== utilities
+const $ = (s, el = document) => el.querySelector(s);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.json(); };
+const isNum = (x) => typeof x === "number" && isFinite(x);
+const sum = (a) => a.reduce((s, x) => s + (x || 0), 0);
+
+const fmt = {
+  n: (x, d = 0) => (isNum(x) ? x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }) : "–"),
+  signed: (x, d = 0) => (isNum(x) ? (x > 0 ? "+" : x < 0 ? "−" : "") + fmt.n(Math.abs(x), d) : "–"),
+  dur(s) {
+    if (!isNum(s)) return "–";
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+  },
+  hmin(s) { if (!isNum(s)) return "–"; const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; },
+  pace(secPerKm) {
+    if (!isNum(secPerKm) || secPerKm <= 0) return "–";
+    const s = Math.round(secPerKm);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  },
+  paceSpeed: (ms) => (isNum(ms) && ms > 0 ? fmt.pace(1000 / ms) + " /km" : "–"),
+  km: (m, d = 2) => (isNum(m) && m > 0 ? `${fmt.n(m / 1000, d)} km` : "–"),
+  date: (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }),
+  dt: (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+  rel(t) {
+    const days = Math.floor((Date.now() / 1000 - t) / 86400);
+    const time = new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    if (days <= 0) return `Today, ${time}`;
+    if (days === 1) return `Yesterday, ${time}`;
+    if (days < 7) return new Date(t * 1000).toLocaleDateString(undefined, { weekday: "long" }) + `, ${time}`;
+    return fmt.date(t);
+  },
+  hm: (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+  dshort: (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+};
+
+// ================================================================== glossary (plain name, meaning, method)
+const G = {
+  readiness: ["Readiness", "How prepared your body is to train hard today, 0–100.", "Zmena score: HRV vs baseline 35%, sleep 25%, resting HR 20%, training form 20%."],
+  fitness: ["Fitness", "Your training base — roughly the average daily load of the last 6 weeks. Higher means more trained.", "CTL: 42-day exponentially weighted average of daily hrTSS (Banister / Coggan)."],
+  fatigue: ["Fatigue", "How much recent training your body is still carrying — mostly the last week.", "ATL: 7-day exponentially weighted average of daily hrTSS."],
+  form: ["Form", "Fitness minus fatigue. Negative = tired from training (normal while building), positive = fresh.", "TSB = yesterday's CTL − ATL. −10…−30 productive, below −30 risky, +5…+25 race-fresh."],
+  acwr: ["Load spike", "This week's training compared with what you're used to. 0.8–1.3 is the safe zone; above 1.5 injury risk rises.", "Acute:chronic workload ratio, EWMA 7 d / 28 d (Williams et al. 2017)."],
+  load: ["Training load", "How hard a session was for your body. 100 ≈ one hour at the hardest pace you could hold for an hour.", "hrTSS: Banister TRIMP from second-by-second heart rate, normalised to your lactate threshold."],
+  te: ["Training effect", "Garmin's 0–5 rating of how much a session improves fitness. 2–3 maintains, 3–4 improves, 4–5 highly improves, 5 overreaching.", "Decoded from the watch's FIT file (Firstbeat EPOC model)."],
+  vo2max: ["VO₂max (Garmin)", "The watch's estimate of your maximum oxygen uptake — your aerobic engine size.", "Decoded from undocumented FIT message 140, field 7 × 3.5 / 65536."],
+  vdot: ["VDOT", "The aerobic fitness your actual race-pace efforts demonstrate. Usually lower than Garmin's VO₂max — it includes running economy.", "Daniels & Gilbert oxygen-cost equations, best effort ≥ 3 km in the last 120 days."],
+  ef: ["Efficiency", "Speed per heartbeat. Rising over weeks = your aerobic fitness is improving.", "Efficiency factor: normalized graded pace (m/min) ÷ average HR."],
+  decoupling: ["Heart-rate drift", "How much your heart rate crept up relative to pace from the first to the second half. Under 5% = strong aerobic base for that duration.", "Aerobic decoupling Pa:HR (Friel)."],
+  gap: ["Grade-adjusted pace", "Your pace converted to flat-ground effort — uphills count as faster, downhills as slower.", "Minetti et al. (2002) energy cost of running on gradients."],
+  ngp: ["Normalized pace", "Grade-adjusted pace weighted for surges — what the run felt like for your body.", "30-sample rolling GAP, 4th-power mean (as in normalized power)."],
+  if: ["Intensity", "How hard the run was relative to your threshold pace. 0.75 easy, 0.85 steady, 0.95–1.05 race-hard.", "Intensity factor = normalized graded pace ÷ Daniels threshold pace."],
+  trimp: ["TRIMP", "Banister's training impulse — minutes weighted exponentially by heart-rate intensity.", "Banister (1991), male/female coefficients."],
+  recovery: ["Recovery time", "Garmin's estimate of hours until you're ready for another hard effort.", "Decoded from FIT message 140, field 9."],
+  pc: ["Performance condition", "Garmin's real-time read on how you're running versus your normal fitness, −20…+20.", "Decoded from FIT message 140, field 17."],
+  cadence: ["Cadence", "Steps per minute. Most runners sit 160–180; higher usually means shorter, lighter steps.", "Garmin colour bands: <153 low … >183 very high."],
+  gct: ["Ground contact", "Milliseconds each foot spends on the ground per step. Lower is generally more economical.", "Garmin bands: <218 excellent, 218–248 good, 249–277 average, 278–308 below, >308 low."],
+  vo: ["Bounce", "How far you rise and fall each step (vertical oscillation).", "Garmin bands: <6.4 cm excellent … >11.5 cm low."],
+  vr: ["Vertical ratio", "Bounce divided by step length — lower means more of your energy goes forward.", "Garmin bands: <6.1% excellent … >10.1% low."],
+  e1rm: ["Estimated 1-rep max", "The heaviest single rep you could probably lift, estimated from a set of several reps.", "Mean of Epley and Brzycki formulas; reliable for sets of ≤ 12 reps."],
+  volume: ["Volume", "Total weight moved: reps × weight, summed over all sets.", "Volume load (tonnage)."],
+  hrv: ["HRV", "Heart-rate variability overnight. Higher than your normal = recovered; well below = stressed or fatigued.", "rMSSD, 5-min readings, Garmin HRV Status baseline."],
+  rhr: ["Resting heart rate", "Your lowest steady heart rate of the day. A rise of 5+ bpm above normal often signals fatigue or illness.", "From the watch's all-day monitoring."],
+  cs: ["Critical speed", "The fastest pace you can sustain for roughly 30–60 minutes — your aerobic ceiling.", "Linear distance-time model over best 1–10 km efforts (Monod & Scherrer); D′ = distance you can run above it."],
+  balance: ["Energy balance", "Calories eaten minus calories burned. Negative = deficit (weight loss), positive = surplus.", "7-day average intake vs MacroFactor's adaptive expenditure estimate."],
+  protein: ["Protein per kg", "Daily protein relative to body weight. 1.6–2.2 g/kg maximises muscle gain.", "Morton et al. (2018) meta-analysis."],
+};
+const info = (k) => (G[k] ? `<button class="info" type="button" data-g="${k}" aria-label="What is ${esc(G[k][0])}?">i</button>` : "");
+const term = (k, label) => `${label || G[k][0]}${info(k)}`;
+
+// floating tooltip for [data-g] (glossary) and [data-tip] (free text); clamped to the viewport
+const tipEl = $("#tip");
+function showTip(el) {
+  const g = el.dataset.g && G[el.dataset.g];
+  tipEl.innerHTML = g ? `<b>${esc(g[0])}</b>${esc(g[1])}<div class="how">${esc(g[2])}</div>` : esc(el.dataset.tip);
+  tipEl.style.display = "block";
+  const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  let x = r.left + r.width / 2 - w / 2, y = r.bottom + 8;
+  x = Math.max(8, Math.min(x, innerWidth - w - 8));
+  if (y + h > innerHeight - 8) y = r.top - h - 8;
+  tipEl.style.left = x + "px"; tipEl.style.top = y + "px";
+}
+document.addEventListener("mouseover", (e) => { const el = e.target.closest("[data-g],[data-tip]"); if (el) showTip(el); });
+document.addEventListener("mouseout", (e) => { if (e.target.closest("[data-g],[data-tip]")) tipEl.style.display = "none"; });
+document.addEventListener("focusin", (e) => { const el = e.target.closest("[data-g]"); if (el) showTip(el); });
+document.addEventListener("focusout", () => { tipEl.style.display = "none"; });
+
+// ================================================================== sports (fixed colour slot per sport)
+const SPORT_GROUPS = [
+  { key: "running", label: "Running", slot: 1 },
+  { key: "strength_training", label: "Strength", slot: 2 },
+  { key: "breathing", label: "Breathwork", slot: 3 },
+  { key: "yoga", label: "Yoga", slot: 4 },
+  { key: "other", label: "Other", slot: 5 },
+];
+const sportKey = (r) => (r.sport === "training" || r.sport === "fitness_equipment" ? r.sub_sport : r.sport) || "other";
+const sportGroup = (k) => SPORT_GROUPS.find((g) => g.key === k) || SPORT_GROUPS[4];
+const sportName = (r) => {
+  const k = sportKey(r);
+  return ({ strength_training: "Strength", breathing: "Breathwork", yoga: "Yoga", running: "Run",
+    indoor_rowing: "Indoor rowing", rowing: "Rowing", jump_rope: "Jump rope", lap_swimming: "Pool swim",
+    swimming: "Swim", walking: "Walk", indoor_walking: "Indoor walk", cardio_training: "Cardio", cycling: "Ride" })[k]
+    || (k || "Activity").replace(/_/g, " ");
+};
+const seriesColor = (slot) => css(`--series-${slot}`);
+const sportColor = (r) => seriesColor(sportGroup(sportKey(r)).slot);
+const zoneColors = () => [1, 2, 3, 4, 5].map((i) => css(`--seq-${i}`));
+const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
+
+// ================================================================== charts
+let charts = [];
+let map = null;
+const destroyAll = () => { charts.forEach((c) => c.destroy()); charts = []; if (map) { map.remove(); map = null; } };
+
+Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+Chart.defaults.font.size = 12.5;
+
+Chart.register({ // shaded reference band, drawn under the data
+  id: "band",
+  beforeDatasetsDraw(chart, _a, o) {
+    if (!o || o.from == null) return;
+    const { ctx, chartArea: a, scales: { y } } = chart;
+    const top = Math.max(y.getPixelForValue(o.to), a.top), bottom = Math.min(y.getPixelForValue(o.from), a.bottom);
+    ctx.save(); ctx.fillStyle = o.color; ctx.fillRect(a.left, top, a.right - a.left, bottom - top); ctx.restore();
+  },
+});
+Chart.register({ // vertical crosshair at the hovered index (line charts)
+  id: "crosshair",
+  afterDatasetsDraw(chart) {
+    const act = chart.tooltip && chart.tooltip.getActiveElements();
+    if (!act || !act.length || chart.config.type !== "line") return;
+    const x = act[0].element.x, { ctx, chartArea: a } = chart;
+    ctx.save(); ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke(); ctx.restore();
+  },
+});
+
+function options({ yFmt, legend = false, stacked = false, reverse = false, min, max, band, xMax = 7, tipTitle, yTicks = 5 } = {}) {
+  const text2 = css("--text-secondary");
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: {
+      legend: { display: legend },
+      tooltip: {
+        backgroundColor: css("--surface-1"), titleColor: css("--text-primary"), bodyColor: css("--text-primary"),
+        borderColor: css("--border"), borderWidth: 1, padding: 10, boxPadding: 4, cornerRadius: 8,
+        titleFont: { weight: "600" }, usePointStyle: true,
+        callbacks: {
+          title: tipTitle,
+          label: (c) => ` ${c.dataset.label}: ${c.parsed.y == null ? "–" : yFmt ? yFmt(c.parsed.y) : fmt.n(c.parsed.y, 1)}`,
+        },
+      },
+      band: band || {},
+    },
+    scales: {
+      x: { stacked, grid: { display: false }, border: { color: css("--axis") },
+        ticks: { color: text2, maxTicksLimit: xMax, maxRotation: 0, autoSkip: true } },
+      y: { stacked, reverse, min, max, grid: { color: css("--grid") }, border: { display: false },
+        ticks: { color: text2, maxTicksLimit: yTicks, callback: (v) => (yFmt ? yFmt(v) : fmt.n(v, Number.isInteger(v) ? 0 : 1)) } },
+    },
+  };
+}
+const line = (label, data, color, fill = false) => ({
+  label, data, borderColor: color, backgroundColor: fill ? alpha(color, 0.1) : color, fill,
+  borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHoverBorderWidth: 2,
+  pointHoverBorderColor: css("--surface-1"), pointHoverBackgroundColor: color, tension: 0.25, spanGaps: true,
+  borderCapStyle: "round", borderJoinStyle: "round",
+});
+const dots = (label, data, color) => ({ ...line(label, data, color), showLine: false, pointRadius: 4, pointBorderWidth: 2,
+  pointBorderColor: css("--surface-1"), pointBackgroundColor: color });
+const trendLine = (label, data, color) => ({ ...line(label, data, color), pointRadius: 3, pointBackgroundColor: color, pointBorderWidth: 0 });
+const bars = (label, data, color, stacked = false) => ({
+  label, data, backgroundColor: color, maxBarThickness: 24, borderSkipped: "start",
+  borderRadius: stacked ? 0 : { topLeft: 4, topRight: 4 }, borderColor: css("--surface-1"), borderWidth: stacked ? { top: 2 } : 0,
+});
+function chart(id, type, labels, datasets, opts) {
+  const el = document.getElementById(id);
+  if (!el) return null;
+  const c = new Chart(el, { type, data: { labels, datasets }, options: opts });
+  charts.push(c);
+  return c;
+}
+function syncHover(group) { // hovering one chart highlights the same index on the others
+  group = group.filter(Boolean);
+  group.forEach((c) => {
+    c.options.onHover = (_e, els) => {
+      const idx = els.length ? els[0].index : null;
+      group.forEach((o) => {
+        if (o === c) return;
+        const pt = idx == null ? null : o.getDatasetMeta(0).data[idx];
+        const act = pt ? [{ datasetIndex: 0, index: idx }] : [];
+        o.setActiveElements(act);
+        o.tooltip.setActiveElements(act, pt ? { x: pt.x, y: pt.y } : { x: 0, y: 0 });
+        o.update("none");
+      });
+    };
+  });
+}
+
+// ================================================================== HTML helpers
+const card = (title, sub, body, cls = "") =>
+  `<div class="card ${cls}">${title ? `<h2>${title}</h2>` : ""}${sub ? `<p class="card-sub">${sub}</p>` : ""}${body}</div>`;
+const section = (title, hint = "") => `<div class="section"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+const canvas = (id, size = "") => `<div class="chart-box ${size}"><canvas id="${id}"></canvas></div>`;
+const tile = (label, value, note = "") =>
+  `<div class="card tile"><div class="label">${label}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
+const chip = (level, text) => `<span class="chip lv-${level}">${esc(text)}</span>`;
+function table(headers, rows, { numCols = [], onclick } = {}) {
+  const th = headers.map((h, i) => `<th class="${numCols.includes(i) ? "num" : ""}">${h}</th>`).join("");
+  const tr = rows.map((r) => `<tr ${onclick ? `class="click" onclick="${onclick(r.__row)}"` : ""}>${r.cells
+    .map((c, i) => `<td class="${numCols.includes(i) ? "num" : ""}">${c}</td>`).join("")}</tr>`).join("");
+  return `<div class="scroll"><table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+}
+const legend = (items) => `<div class="legend">${items.map(([c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>`;
+const ICON = { good: "✓", warning: "!", critical: "!", info: "i" };
+const insightList = (items, limit = 6) => items.length
+  ? `<div class="insights">${items.slice(0, limit).map((i) => `<div class="insight"><div class="ic ${i.level}">${ICON[i.level]}</div>
+      <div><div class="t">${esc(i.title)}<span class="area">${esc(i.area)}</span></div><div class="b">${esc(i.body)}</div></div></div>`).join("")}</div>`
+  : `<div class="muted">Nothing stands out — keep doing what you're doing.</div>`;
+function segmented(parts) { // tall segmented bar: one whole split into parts
+  const total = sum(parts.map((p) => p.value));
+  if (!total) return `<div class="muted">No data</div>`;
+  const segs = parts.filter((p) => p.value > 0).map((p) => {
+    const pct = (p.value / total) * 100;
+    return `<div data-tip="${esc(p.label)}: ${esc(p.text)} (${pct.toFixed(0)}%)" style="flex:${p.value};background:${p.color};
+      color:${p.ink || "#fff"};height:28px;border-radius:4px;display:flex;align-items:center;padding-left:8px;
+      font-size:12.5px;font-weight:600;overflow:hidden;white-space:nowrap">${pct >= 8 ? pct.toFixed(0) + "%" : ""}</div>`;
+  }).join("");
+  return `<div style="display:flex;gap:2px">${segs}</div><div style="margin-top:10px">` +
+    legend(parts.filter((p) => p.value > 0).map((p) => [p.color, `${p.label} · ${p.text}`])) + "</div>";
+}
+const verdictRow = (k, v, level, note) =>
+  `<div class="verdict"><div class="k">${k}</div><div class="v">${v}${level ? " " + chip(level[0], level[1]) : ""}</div>${note ? `<div class="x">${note}</div>` : ""}</div>`;
+
+// ================================================================== verdict scales
+const band = (v, cuts, labels, higherBetter = true) => { // returns [level, word]
+  if (!isNum(v)) return null;
+  let i = cuts.findIndex((c) => v < c); if (i === -1) i = cuts.length;
+  const lv = higherBetter ? labels : labels.slice().reverse();
+  return lv[i];
+};
+const V = {
+  form: (t) => band(t, [-30, -10, 5, 25], [["critical", "Overreaching"], ["warning", "Tired"], ["info", "Building"], ["good", "Fresh"], ["info", "Detraining"]]),
+  acwr: (a) => band(a, [0.8, 1.3, 1.5], [["info", "Low"], ["good", "Safe"], ["warning", "High"], ["critical", "Very high"]]),
+  readiness: (s) => band(s, [55, 75], [["critical", "Take it easy"], ["warning", "Moderate"], ["good", "Ready"]]),
+  te: (t) => band(t, [1, 2, 3, 4, 5], [["info", "None"], ["info", "Minor"], ["info", "Maintaining"], ["good", "Improving"], ["good", "Highly improving"], ["warning", "Overreaching"]]),
+  decoupling: (d) => band(d, [5, 10], [["good", "Aerobically solid"], ["warning", "Some drift"], ["critical", "Big drift"]]),
+  cadence: (c) => band(c, [153, 164, 174, 183], [["critical", "Low"], ["warning", "Below avg"], ["info", "Average"], ["good", "Good"], ["good", "Excellent"]]),
+  gct: (g) => band(g, [218, 249, 278, 309], [["good", "Excellent"], ["good", "Good"], ["info", "Average"], ["warning", "Below avg"], ["critical", "Low"]]),
+  vo: (v) => band(v, [6.4, 8.2, 9.8, 11.6], [["good", "Excellent"], ["good", "Good"], ["info", "Average"], ["warning", "Below avg"], ["critical", "Low"]]),
+  vr: (v) => band(v, [6.1, 7.5, 8.7, 10.2], [["good", "Excellent"], ["good", "Good"], ["info", "Average"], ["warning", "Below avg"], ["critical", "Low"]]),
+  if: (x) => band(x, [0.75, 0.85, 0.95, 1.05], [["info", "Easy"], ["info", "Steady"], ["warning", "Tempo"], ["warning", "Threshold"], ["critical", "Race-hard"]]),
+};
+
+// ================================================================== router & theme
+const routes = { "": renderToday, today: renderToday, activities: renderActivities, activity: renderActivity,
+  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining };
+async function route() {
+  const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  document.querySelectorAll("nav a").forEach((a) =>
+    a.classList.toggle("active", a.dataset.route === (name === "activity" ? "activities" : name === "today" ? "" : name)));
+  destroyAll();
+  tipEl.style.display = "none";
+  const app = $("#app");
+  app.innerHTML = `<div class="empty">Loading…</div>`;
+  try { await (routes[name] || renderToday)(app, arg); } catch (e) {
+    app.innerHTML = `<div class="empty">Could not load this page: ${esc(e.message)}</div>`; console.error(e);
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+const go = (id) => `location.hash='#/activity/${id}'`;
+const themes = ["auto", "dark", "light"];
+function applyTheme(t) {
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  $("#theme-btn").textContent = `Theme: ${t}`;
+}
+$("#theme-btn").addEventListener("click", () => {
+  const t = themes[(themes.indexOf(localStorage.theme || "auto") + 1) % 3];
+  localStorage.theme = t; applyTheme(t); route();
+});
+applyTheme(localStorage.theme || "auto");
+const head = (title, sub) => `<div class="page-head"><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div>`;
+
+// ================================================================== Today
+function activityRows(list) {
+  return `<div class="alist">${list.map((a) => `<div class="arow" onclick="${go(a.id)}">
+    <span class="dot" style="background:${sportColor(a)}"></span>
+    <div><div class="name">${esc(sportName(a))}</div><div class="when">${fmt.rel(a.start_time_t)}</div></div>
+    <div class="stat"><div>${a.distance_m > 100 ? fmt.km(a.distance_m) : fmt.hmin(a.moving_s)}</div>
+      <div class="s2">${a.distance_m > 100 ? fmt.hmin(a.moving_s) + " · " : ""}load ${fmt.n(a.load)}</div></div></div>`).join("")}</div>`;
+}
+
+async function renderToday(app) {
+  const d = await api("/api/overview");
+  const L = d.load, r = d.readiness;
+  const i = L.dates.length - 1, i28 = Math.max(0, i - 28);
+  const ctlChange = L.ctl[i28] > 1 ? ((L.ctl[i] - L.ctl[i28]) / L.ctl[i28]) * 100 : null;
+  const fv = V.form(L.tsb[i]), av = V.acwr(L.acwr[i]), rv = V.readiness(r.score);
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const mini = r.components.map((c) => `<div><div class="lbl"><span>${c.name}</span><b>${c.score}</b></div>
+      <div class="meter"><span style="width:${c.score}%"></span></div><div class="d">${esc(c.detail)}</div></div>`).join("");
+
+  app.innerHTML = `
+    ${head(greet, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}
+    <div class="card"><div class="hero">
+      <div class="score"><div class="big">${r.score ?? "–"}</div><div class="cap">${term("readiness")}</div></div>
+      <div>${rv ? chip(rv[0], rv[1]) : ""}
+        <div class="advice">${esc(r.advice)}</div>
+        ${isNum(r.recovery_left_h) && r.recovery_left_h > 0 ? `<p class="muted" style="margin:-6px 0 14px">Garmin recovery time left: ${fmt.n(r.recovery_left_h)} h</p>` : ""}
+        <div class="mini-bars">${mini}</div></div>
+    </div></div>
+
+    ${section("What Zmena noticed", `${d.insights.length} findings`)}
+    ${card("", "", insightList(d.insights, 6))}
+
+    ${section("Training status")}
+    <div class="grid g4">
+      ${tile(term("fitness"), fmt.n(L.ctl[i]), isNum(ctlChange) ? `<span class="${ctlChange >= 0 ? "delta-up" : "delta-down"}">${ctlChange >= 0 ? "▲" : "▼"} ${fmt.n(Math.abs(ctlChange))}%</span> vs 4 weeks ago` : "")}
+      ${tile(term("fatigue"), fmt.n(L.atl[i]), "last ~7 days")}
+      ${tile(term("form"), fmt.signed(L.tsb[i]), fv ? chip(fv[0], fv[1]) : "")}
+      ${tile(term("acwr"), fmt.n(L.acwr[i], 2) + "<small>×</small>", av ? chip(av[0], av[1]) : "")}
+    </div>
+    <div class="grid g-2-1">
+      ${card("Fitness and fatigue", "Last 4 months. Fitness rises when you train consistently; fatigue spikes after hard weeks.",
+        legend([[seriesColor(1), "Fitness"], [seriesColor(2), "Fatigue"]]) + canvas("pmc") +
+        `<div style="margin-top:14px"><div class="card-sub" style="margin:0 0 6px">${term("form")} — above zero is fresh, below is tired</div>${canvas("tsb", "xs")}</div>`)}
+      ${card("Recent activities", "", activityRows(d.recent))}
+    </div>
+    <div class="grid g2">
+      ${card("Training time per week", "Hours by activity type, last 12 weeks",
+        legend(SPORT_GROUPS.map((g) => [seriesColor(g.slot), g.label])) + canvas("weekly"))}
+      ${card(term("load", "Daily training load"), "Last 6 weeks. Shaded band = 80–130% of your average day in this period.", canvas("dload"))}
+    </div>`;
+
+  const n = Math.min(120, L.dates.length), s = L.dates.length - n;
+  const lbl = L.dates.slice(s).map(fmt.dshort);
+  const pmc = chart("pmc", "line", lbl, [line("Fitness", L.ctl.slice(s), seriesColor(1), true), line("Fatigue", L.atl.slice(s), seriesColor(2))], options({}));
+  const tsb = L.tsb.slice(s);
+  const tsbChart = chart("tsb", "bar", lbl, [{ ...bars("Form", tsb, tsb.map((v) => (v >= 0 ? css("--div-pos") : css("--div-neg")))), maxBarThickness: 6, borderRadius: 2 }],
+    options({ yTicks: 3, xMax: 6 }));
+  syncHover([pmc, tsbChart]);
+
+  const W = d.weekly.slice(-12), wl = W.map((w) => fmt.dshort(w.week));
+  const hoursFor = (g) => W.map((w) => Object.entries(w.hours).reduce((acc, [k, v]) =>
+    acc + ((SPORT_GROUPS.some((x) => x.key === k) ? k : "other") === g.key ? v : 0), 0));
+  chart("weekly", "bar", wl, SPORT_GROUPS.map((g) => bars(g.label, hoursFor(g), seriesColor(g.slot), true)),
+    options({ stacked: true, yFmt: (v) => fmt.n(v, v < 10 ? 1 : 0) + " h" }));
+  const s42 = Math.max(0, L.dates.length - 42);
+  const recent = L.load.slice(s42), avg = sum(recent) / recent.length;
+  chart("dload", "bar", L.dates.slice(s42).map(fmt.dshort), [bars("Load", recent, seriesColor(1))],
+    options({ band: { from: avg * 0.8, to: avg * 1.3, color: alpha(css("--good"), 0.10) } }));
+}
+
+// ================================================================== Activities
+async function renderActivities(app) {
+  const rows = await api("/api/activities");
+  let filter = "all";
+  const draw = () => {
+    const shown = rows.filter((r) => filter === "all" || sportGroup(sportKey(r)).key === filter);
+    $("#list").innerHTML = table(["", "Activity", "When", "Distance", "Time", "Pace", "Avg HR", term("load", "Load"), term("te", "Effect")],
+      shown.map((a) => ({ __row: a.id, cells: [`<span class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${sportColor(a)}"></span>`,
+        `<b>${esc(sportName(a))}</b>`, fmt.dt(a.start_time_t), fmt.km(a.distance_m), fmt.dur(a.moving_s),
+        a.sport === "running" ? fmt.paceSpeed(a.avg_speed) : "–", a.avg_hr ?? "–", fmt.n(a.load), fmt.n(a.aerobic_te, 1)] })),
+      { numCols: [3, 4, 5, 6, 7, 8], onclick: go });
+    document.querySelectorAll(".filters button").forEach((b) => b.classList.toggle("on", b.dataset.f === filter));
+  };
+  const counts = {}; rows.forEach((r) => { const k = sportGroup(sportKey(r)).key; counts[k] = (counts[k] || 0) + 1; });
+  app.innerHTML = `${head("Activities", `${rows.length} activities from your watch`)}
+    <div class="filters"><button data-f="all">All · ${rows.length}</button>${SPORT_GROUPS.filter((g) => counts[g.key]).map((g) =>
+      `<button data-f="${g.key}">${g.label} · ${counts[g.key]}</button>`).join("")}</div>
+    <div class="card" id="list"></div>`;
+  document.querySelectorAll(".filters button").forEach((b) => b.addEventListener("click", () => { filter = b.dataset.f; draw(); }));
+  draw();
+}
+
+// ================================================================== Activity detail
+function activitySummary(a, m) {
+  const parts = [];
+  if (a.sport === "running" && a.distance_m) {
+    const ifv = V.if(m.intensity_factor);
+    parts.push(`${fmt.km(a.distance_m, 1)} ${ifv ? ifv[1].toLowerCase() : ""} run at ${fmt.paceSpeed(a.avg_speed)}`.replace("  ", " ") + ".");
+    if (isNum(m.decoupling_pct)) parts.push(m.decoupling_pct < 5 ? "Heart rate stayed steady relative to pace — a solid aerobic effort."
+      : m.decoupling_pct < 10 ? "Heart rate drifted up a little in the second half."
+      : "Heart rate drifted up a lot in the second half — the pace was beyond your current aerobic base (or it was a progression run).");
+  } else if (a.sub_sport === "strength_training" && m.work_sets) {
+    parts.push(`${m.work_sets} working sets, ${fmt.n(m.total_reps)} reps, ${fmt.n(m.volume_kg)} kg moved in ${fmt.hmin(a.moving_s)}.`);
+  } else {
+    parts.push(`${sportName(a)} for ${fmt.hmin(a.moving_s)}.`);
+  }
+  const te = V.te(a.aerobic_te);
+  if (te) parts.push(`Training effect: ${te[1].toLowerCase()} (${fmt.n(a.aerobic_te, 1)}).`);
+  return parts.join(" ");
+}
+
+async function renderActivity(app, id) {
+  const d = await api(`/api/activity/${id}`);
+  const a = d.activity, m = d.metrics, S = d.streams;
+  const isRun = a.sport === "running";
+  const zc = zoneColors(), zb = d.zones.map(Math.round);
+  const zones = [1, 2, 3, 4, 5].map((z) => m[`z${z}_s`] || 0);
+  const zoneParts = zones.map((v, k) => ({ value: v, color: zc[k], ink: k < 2 ? "#0b0b0b" : "#fff", text: fmt.dur(v),
+    label: `Zone ${k + 1} (${k === 0 ? `<${zb[0]}` : k === 4 ? `≥${zb[3]}` : `${zb[k - 1]}–${zb[k] - 1}`} bpm)` }));
+
+  // ---- verdict panel
+  const groups = [];
+  const effort = [
+    verdictRow(term("load"), fmt.n(m.load), null, isNum(m.trimp) ? `TRIMP ${fmt.n(m.trimp)} · Garmin load ${fmt.n(a.garmin_load)}` : ""),
+    isNum(a.aerobic_te) ? verdictRow(term("te"), `${fmt.n(a.aerobic_te, 1)} / ${fmt.n(a.anaerobic_te, 1)}`, V.te(a.aerobic_te), "aerobic / anaerobic") : "",
+    isNum(m.intensity_factor) ? verdictRow(term("if"), fmt.n(m.intensity_factor, 2), V.if(m.intensity_factor)) : "",
+    isNum(a.recovery_min) ? verdictRow(term("recovery"), fmt.n(a.recovery_min / 60) + " h") : "",
+  ].join("");
+  groups.push(["Effort", effort]);
+  if (isRun) {
+    groups.push(["Efficiency", [
+      isNum(m.decoupling_pct) ? verdictRow(term("decoupling"), fmt.n(m.decoupling_pct, 1) + "%", V.decoupling(m.decoupling_pct),
+        isNum(m.hr_drift_bpm) ? `HR ${fmt.signed(m.hr_drift_bpm, 0)} bpm in the 2nd half` : "") : "",
+      verdictRow(term("gap"), fmt.paceSpeed(m.gap_speed)),
+      verdictRow(term("ef"), fmt.n(m.efficiency_factor, 2)),
+      isNum(m.vdot) ? verdictRow(term("vdot", "VDOT of best stretch"), fmt.n(m.vdot, 1)) : "",
+    ].join("")]);
+    groups.push(["Running form", [
+      isNum(m.cadence_spm) ? verdictRow(term("cadence"), fmt.n(m.cadence_spm) + " spm", V.cadence(m.cadence_spm)) : "",
+      isNum(a.avg_stance_ms) ? verdictRow(term("gct"), fmt.n(a.avg_stance_ms) + " ms", V.gct(a.avg_stance_ms)) : "",
+      isNum(a.avg_vert_osc_mm) ? verdictRow(term("vo"), fmt.n(a.avg_vert_osc_mm / 10, 1) + " cm", V.vo(a.avg_vert_osc_mm / 10)) : "",
+      isNum(a.avg_vert_ratio) ? verdictRow(term("vr"), fmt.n(a.avg_vert_ratio, 1) + "%", V.vr(a.avg_vert_ratio)) : "",
+    ].join("")]);
+  }
+  const verdictHtml = groups.filter(([, h]) => h).map(([t, h]) => `<div class="group-title">${t}</div><div class="verdicts">${h}</div>`).join("");
+
+  // ---- stream charts (single series each -> one colour)
+  const useDist = isRun && S.distance_m.filter(isNum).length > 20;
+  const t0 = S.t[0] || 0;
+  const xl = S.t.map((t, k) => (useDist ? fmt.n((S.distance_m[k] || 0) / 1000, 2) : fmt.n((t - t0) / 60, 0)));
+  const has = (arr) => arr && arr.filter((v) => isNum(v) && v > 0).length > 10;
+  const pct = (arr, q) => { const s = arr.filter(isNum).sort((x, y) => x - y); return s[Math.floor(q * (s.length - 1))]; };
+  const streams = [
+    ["hr", "Heart rate", S.hr, (v) => fmt.n(v) + " bpm"],
+    ["pace", "Pace", isRun ? S.speed.map((v) => (v > 0.8 ? 1000 / v : null)) : null, (v) => fmt.pace(v), true],
+    ["alt", "Elevation", S.alt_m, (v) => fmt.n(v) + " m"],
+    ["power", "Power", S.power, (v) => fmt.n(v) + " W"],
+    ["cad", "Cadence", isRun ? S.cadence.map((v) => (v ? v * 2 : null)) : null, (v) => fmt.n(v) + " spm"],
+    ["gct", "Ground contact", S.stance_ms, (v) => fmt.n(v) + " ms"],
+    ["resp", "Breathing rate", S.resp, (v) => fmt.n(v, 1) + " /min"],
+    ["stress", "Stress", S.stress, (v) => fmt.n(v)],
+  ].filter((s) => has(s[2]));
+
+  const watchAll = [
+    ["Calories", a.calories ? a.calories + " kcal" : null], ["Ascent / descent", isNum(a.ascent_m) ? `${a.ascent_m} / ${a.descent_m ?? "–"} m` : null],
+    ["Avg / max HR", a.avg_hr ? `${a.avg_hr} / ${a.max_hr} bpm` : null], ["Power avg / normalized", a.avg_power ? `${a.avg_power} / ${a.normalized_power ?? "–"} W` : null],
+    ["Step length", isNum(a.avg_step_len_mm) ? fmt.n(a.avg_step_len_mm / 1000, 2) + " m" : null],
+    ["Breathing avg / max", isNum(a.avg_resp) ? `${fmt.n(a.avg_resp, 1)} / ${fmt.n(a.max_resp, 0)} /min` : null],
+    ["Performance condition", isNum(a.performance_condition) ? fmt.signed(a.performance_condition) : null],
+    ["VO₂max after this", fmt.n(a.vo2max, 1)], ["RPE / feel", isNum(a.rpe) ? `${a.rpe} / ${a.feel ?? "–"}` : null],
+    ["Edwards TRIMP", fmt.n(m.edwards_trimp)], ["rTSS", fmt.n(m.rtss)], ["Normalized pace", isRun ? fmt.paceSpeed(m.ngp_speed) : null],
+    ["Avg stress", fmt.n(a.avg_stress)], ["Device", a.device],
+  ].filter(([, v]) => v != null && v !== "–");
+
+  const title = a.profile_name || sportName(a);
+  app.innerHTML = `
+    ${head(esc(title), `${fmt.dt(a.start_time_t)}`)}
+    <p style="font-size:17px;margin:-12px 0 22px;max-width:80ch">${esc(activitySummary(a, m))}</p>
+    <div class="grid g6">
+      ${isRun ? tile("Distance", fmt.km(a.distance_m)) : tile("Duration", fmt.hmin(a.moving_s))}
+      ${isRun ? tile("Time", fmt.dur(a.moving_s)) : tile("Calories", fmt.n(a.calories), "kcal")}
+      ${isRun ? tile("Pace", fmt.paceSpeed(a.avg_speed)) : tile(term("volume"), m.volume_kg ? fmt.n(m.volume_kg) + "<small>kg</small>" : "–")}
+      ${tile("Avg heart rate", (a.avg_hr ?? "–") + "<small>bpm</small>", `max ${a.max_hr ?? "–"}`)}
+      ${tile(term("load"), fmt.n(m.load))}
+      ${tile(term("te", "Training effect"), fmt.n(a.aerobic_te, 1), V.te(a.aerobic_te) ? chip(...V.te(a.aerobic_te)) : "")}
+    </div>
+    <div class="grid ${d.track.length ? "g-2-1" : "g2"}">
+      ${d.track.length ? `<div class="card map-card"><div id="map"></div></div>` : ""}
+      ${card("How it went", "", verdictHtml)}
+      ${!d.track.length && zones.some((v) => v) ? card("Heart-rate zones", `Based on your threshold heart rate (${d.profile.lthr} bpm)`, segmented(zoneParts)) : ""}
+    </div>
+    ${d.track.length && zones.some((v) => v) ? card("Heart-rate zones", `Based on your threshold heart rate (${d.profile.lthr} bpm)`, segmented(zoneParts)) : ""}
+    ${streams.length ? section("Second by second", useDist ? "x-axis: distance (km) · hover to compare charts" : "x-axis: minutes · hover to compare charts") +
+      `<div class="card">${streams.map(([k, name]) => `<div class="card-sub" style="margin:${k === streams[0][0] ? 0 : 14}px 0 4px;font-weight:600;color:var(--text-primary)">${name}</div>${canvas("s_" + k, "xs")}`).join("")}</div>` : ""}
+    ${d.sets.length ? section("Sets") + card("", `${term("e1rm", "Estimated 1-rep max")} per set`,
+      table(["#", "Exercise", "Reps", "Weight", "Time", "Est. 1RM"], d.sets.filter((s) => s.set_type === "active").map((s, k) => ({
+        cells: [k + 1, esc(s.exercise.replace(/_/g, " ")), s.reps ?? "–", s.weight_kg ? s.weight_kg + " kg" : "–", fmt.dur(s.duration_s),
+          s.weight_kg && s.reps && s.reps <= 12 ? fmt.n(e1rmJS(s.weight_kg, s.reps), 1) + " kg" : "–"] })), { numCols: [0, 2, 3, 4, 5] })) : ""}
+    ${d.best_efforts.length ? section("Best efforts in this run") + card("", "Fastest stretch for each distance within this run",
+      table(["Distance", "Time", "Pace", "Starts at", "VDOT"], d.best_efforts.map((b) => ({ cells: [fmt.km(b.distance_m, b.distance_m < 1000 ? 1 : 0), fmt.dur(b.time_s),
+        fmt.pace(b.time_s / (b.distance_m / 1000)) + " /km", fmt.dur(b.start_offset_s), fmt.n(vdotJS(b.distance_m, b.time_s), 1)] })), { numCols: [1, 2, 3, 4] })) : ""}
+    ${d.laps.length > 1 && d.laps.length < 120 ? section("Splits") + card("", "", table(["Lap", "Time", "Distance", isRun ? "Pace" : "Speed", "Avg HR", "Max HR", "Power", "Cadence"],
+      d.laps.map((l) => ({ cells: [l.idx + 1, fmt.dur(l.moving_s), fmt.km(l.distance_m), isRun ? fmt.paceSpeed(l.avg_speed) : fmt.n((l.avg_speed || 0) * 3.6, 1),
+        l.avg_hr ?? "–", l.max_hr ?? "–", l.avg_power ?? "–", l.avg_cadence ? (isRun ? l.avg_cadence * 2 : l.avg_cadence) : "–"] })),
+      { numCols: [1, 2, 3, 4, 5, 6, 7] })) : ""}
+    <div class="card" style="margin-top:16px"><details class="more"><summary>All recorded metrics</summary>
+      <div class="verdicts" style="margin-top:8px">${watchAll.map(([k, v]) => verdictRow(k, esc(v))).join("")}</div></details></div>`;
+
+  if (d.track.length) {
+    try {
+      map = L.map("map", { scrollWheelZoom: false });
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+      const pl = L.polyline(d.track, { color: seriesColor(1), weight: 4 }).addTo(map);
+      map.fitBounds(pl.getBounds(), { padding: [16, 16] });
+    } catch (e) { console.warn("map unavailable", e); $("#map").innerHTML = `<div class="empty">Map unavailable (offline?)</div>`; }
+  }
+  const color = seriesColor(1);
+  syncHover(streams.map(([k, name, data, f, reverse]) => chart("s_" + k, "line", xl, [line(name, data, color, k === "alt")], options({
+    yFmt: f, reverse, xMax: 10, yTicks: 4, ...streamRange(data, reverse),
+    tipTitle: (it) => (useDist ? `${it[0].label} km` : `${it[0].label} min`),
+  }))));
+}
+
+// y-range from the 1st-99th percentile with padding, so sensor spikes and dropouts don't flatten the line
+function streamRange(data, reverse) {
+  const s = data.filter((v) => isNum(v) && v > 0).sort((x, y) => x - y);
+  if (!s.length) return {};
+  const lo = s[Math.floor(0.01 * (s.length - 1))], hi = s[Math.floor((reverse ? 0.98 : 0.995) * (s.length - 1))];
+  const pad = Math.max((hi - lo) * 0.12, 1);
+  return { min: Math.max(0, lo - pad), max: hi + pad };
+}
+
+function vdotJS(d, t) {
+  const m = t / 60, v = d / m;
+  return (-4.6 + 0.182258 * v + 0.000104 * v * v) / (0.8 + 0.1894393 * Math.exp(-0.012778 * m) + 0.2989558 * Math.exp(-0.1932605 * m));
+}
+const e1rmJS = (w, r) => (r > 1 ? (w * (1 + r / 30) + (w * 36) / (37 - r)) / 2 : w);
+
+// ================================================================== Running
+async function renderRunning(app) {
+  const [d, ov] = await Promise.all([api("/api/running"), api("/api/overview")]);
+  const R = d.runs, P = d.paces;
+  const garminPR = (dist) => d.garmin_prs.find((g) => g.sport === "running" && g.kind === "fastest" && Math.abs(g.distance_m - dist) < 2);
+  const longest = d.garmin_prs.find((g) => g.sport === "running" && g.kind === "longest");
+  const tot = d.lifetime_totals.find((t) => t.sport === "running");
+  const lastRun = R[R.length - 1];
+  const paceRows = P ? [
+    ["Easy", `${fmt.pace(P.easy[0])}–${fmt.pace(P.easy[1])}`, "Most of your running (~80%). Builds the aerobic base and durability."],
+    ["Marathon", fmt.pace(P.marathon), "Long steady efforts at goal marathon pace."],
+    ["Threshold", fmt.pace(P.threshold), "\"Comfortably hard\". 20–40 min total, e.g. 4 × 8 min with 1 min rest."],
+    ["Interval", fmt.pace(P.interval), "3–5 min repeats with equal recovery. Raises VO₂max."],
+    ["Repetition", fmt.pace(P.repetition), "200–400 m fast reps with full rest. Speed and form."],
+  ] : [];
+  app.innerHTML = `
+    ${head("Running", `${R.length} runs · last one ${lastRun ? fmt.dshort(lastRun.date) : "–"}`)}
+    ${card("", "", insightList(ov.insights.filter((x) => x.area === "running"), 4))}
+    <div class="grid g4" style="margin-top:16px">
+      ${tile(term("vdot", "Race fitness (VDOT)"), fmt.n(d.vdot, 1), d.vdot_source ? `from ${fmt.km(d.vdot_source.distance_m, 0)} in ${fmt.dur(d.vdot_source.time_s)}` : "")}
+      ${tile(term("vo2max"), fmt.n(lastRun ? lastRun.vo2max : null, 1), "watch estimate")}
+      ${tile(term("cs"), d.critical_speed ? fmt.paceSpeed(d.critical_speed) : "–", d.d_prime ? `plus ${fmt.n(d.d_prime)} m reserve above it` : "")}
+      ${tile("Lifetime on this watch", tot ? fmt.n(tot.distance_m / 1000) + "<small>km</small>" : "–", `${tot ? tot.sessions + " runs · " : ""}longest ${longest ? fmt.km(longest.value, 1) : "–"}`)}
+    </div>
+    ${section("Your paces", "per km, from your current race fitness (Daniels)")}
+    <div class="grid g2">
+      ${card("Training paces", "", table(["Zone", "Pace", "Use it for"], paceRows.map((r) => ({ cells: [`<b>${r[0]}</b>`, r[1], `<span class="muted" style="white-space:normal">${r[2]}</span>`] })), { numCols: [1] }))}
+      ${card("Race predictions", "Three independent models — when they agree, trust them",
+        table(["Race", "Zmena (VDOT)", "Riegel", "Garmin"], d.predictions.map((p) => ({ cells: [`<b>${p.label}</b>`, fmt.dur(p.vdot), fmt.dur(p.riegel), fmt.dur(p.garmin)] })), { numCols: [1, 2, 3] }) +
+        `<p class="card-sub" style="margin:12px 0 0">Half and full marathon predictions assume you've done the long-run training for them.</p>`)}
+    </div>
+    ${section("Personal bests", "found anywhere inside your runs, second by second")}
+    ${card("", "", table(["Distance", "Best", "Pace", "Date", "Last 90 days", "Watch record"], d.prs.map((p) => {
+      const g = garminPR(p.distance_m);
+      return { __row: p.best.activity_id, cells: [`<b>${p.label}</b>`, fmt.dur(p.best.time_s), fmt.pace(p.best.time_s / (p.distance_m / 1000)) + " /km", fmt.dshort(p.best.date),
+        p.recent ? fmt.dur(p.recent.time_s) : "–", g ? fmt.dur(g.value) : "–"] };
+    }), { numCols: [1, 2, 4, 5], onclick: go }))}
+    ${section("Is it working?")}
+    <div class="grid g2">
+      ${card("Aerobic fitness", "Garmin's VO₂max estimate vs what your runs demonstrate (same unit)",
+        legend([[seriesColor(1), "Garmin VO₂max"], [seriesColor(2), "VDOT of the run's best stretch"]]) + canvas("vo2"))}
+      ${card(term("ef", "Efficiency"), "Speed per heartbeat on each run. An upward trend = aerobic fitness improving.", canvas("ef"))}
+      ${card(term("decoupling", "Heart-rate drift"), "Steady runs of 20+ min (intervals are skipped). Shaded = under 5%, a solid aerobic effort.", canvas("dec"))}
+      ${card("Weekly distance", "km per week", canvas("wkm"))}
+    </div>
+    ${section("Running form", "averages per run · watch measures these from wrist motion")}
+    <div class="grid g4">
+      ${card(term("cadence"), "", canvas("cad", "short"))}${card(term("gct"), "", canvas("gct", "short"))}
+      ${card(term("vo"), "", canvas("vo", "short"))}${card("Step length", "", canvas("step", "short"))}
+    </div>
+    ${section("All runs")}
+    ${card("", "", table(["Date", "Distance", "Time", "Pace", "Grade-adj.", "Avg HR", "Efficiency", "HR drift", "Cadence"],
+      R.slice().reverse().map((r) => ({ __row: r.id, cells: [fmt.dshort(r.date), fmt.n(r.km, 2) + " km", fmt.dur(r.moving_s), fmt.paceSpeed(r.speed), fmt.paceSpeed(r.gap),
+        r.hr ?? "–", fmt.n(r.ef, 2), isNum(r.decoupling) ? fmt.n(r.decoupling, 1) + "%" : "–", fmt.n(r.cadence)] })),
+      { numCols: [1, 2, 3, 4, 5, 6, 7, 8], onclick: go }))}`;
+
+  const R2 = R.filter((r) => r.km >= 2); // trend charts skip warm-up fragments and test files
+  const lbl = R2.map((r) => fmt.dshort(r.date)), c1 = seriesColor(1);
+  chart("vo2", "line", lbl, [line("Garmin VO₂max", R2.map((r) => r.vo2max), c1), dots("VDOT", R2.map((r) => r.vdot), seriesColor(2))], options({}));
+  chart("ef", "line", lbl, [trendLine("Efficiency", R2.map((r) => r.ef), c1)], options({ yFmt: (v) => fmt.n(v, 2) }));
+  const DR = R2.filter((r) => isNum(r.decoupling));
+  chart("dec", "bar", DR.map((r) => fmt.dshort(r.date)), [bars("HR drift", DR.map((r) => r.decoupling), c1)],
+    options({ yFmt: (v) => fmt.n(v, 0) + "%", band: { from: 0, to: 5, color: alpha(css("--good"), 0.12) } }));
+  const wk = {};
+  R.forEach((r) => { const dt = new Date(r.date + "T12:00:00"); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); const k = dt.toISOString().slice(0, 10); wk[k] = (wk[k] || 0) + r.km; });
+  const wkeys = Object.keys(wk).sort();
+  chart("wkm", "bar", wkeys.map(fmt.dshort), [bars("Distance", wkeys.map((k) => wk[k]), c1)], options({ yFmt: (v) => fmt.n(v, 0) + " km" }));
+  chart("cad", "line", lbl, [trendLine("Cadence", R2.map((r) => r.cadence), c1)], options({ xMax: 3, yTicks: 4 }));
+  chart("gct", "line", lbl, [trendLine("Ground contact", R2.map((r) => r.gct_ms), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v) + " ms" }));
+  chart("vo", "line", lbl, [trendLine("Bounce", R2.map((r) => r.vo_mm && r.vo_mm / 10), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 1) + " cm" }));
+  chart("step", "line", lbl, [trendLine("Step length", R2.map((r) => r.step_mm && r.step_mm / 1000), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 2) + " m" }));
+}
+
+// ================================================================== Strength
+async function renderStrength(app) {
+  const [d, ov] = await Promise.all([api("/api/strength"), api("/api/overview")]);
+  const E = d.exercises, S = d.sessions;
+  const totalSets = sum(E.map((e) => e.sets));
+  const unl = E.find((e) => e.name === "unlabeled");
+  const named = E.filter((e) => e.name !== "unlabeled" && e.e1rm_history.length);
+  const last4 = S.filter((s) => Date.now() - new Date(s.date + "T12:00:00") < 28 * 864e5);
+  app.innerHTML = `
+    ${head("Strength", "Every set your watch logged — reps, weight and rest")}
+    ${card("", "", insightList(ov.insights.filter((x) => x.area === "strength"), 4))}
+    <div class="grid g4" style="margin-top:16px">
+      ${tile("Sessions, last 4 weeks", last4.length, `${fmt.n(last4.length / 4, 1)} per week`)}
+      ${tile(term("volume", "Volume, last 4 weeks"), fmt.n(sum(last4.map((s) => s.volume)) / 1000, 1) + "<small>t</small>")}
+      ${tile("Sets logged", fmt.n(totalSets), `${S.length} sessions total`)}
+      ${tile("Sets without exercise name", unl ? fmt.n((unl.sets / totalSets) * 100) + "%" : "0%", "pick the exercise on the watch, or import your workout app")}
+    </div>
+    ${section("Progress")}
+    <div class="grid g2">
+      ${card(term("e1rm", "Strength progression"), `Best estimated 1-rep max per session &nbsp;<select id="ex">${named.map((e) => `<option value="${esc(e.name)}">${esc(e.name.replace(/_/g, " "))}</option>`).join("")}</select>`, canvas("e1rm"))}
+      ${card(term("volume", "Weekly volume"), "Tonnes lifted per week", canvas("wvol"))}
+    </div>
+    ${section("Exercises", "names as labelled on the watch")}
+    ${card("", "", table(["Exercise", "Sets", "Reps", "Volume", "Heaviest", "Best est. 1RM", "Last done"], E.map((e) => ({
+      cells: [`<b>${esc(e.name.replace(/_/g, " "))}</b>`, e.sets, fmt.n(e.reps), fmt.n(e.volume / 1000, 1) + " t", e.best_weight ? e.best_weight + " kg" : "–",
+        e.best_e1rm ? fmt.n(e.best_e1rm, 1) + " kg" : "–", fmt.dshort(e.last)] })), { numCols: [1, 2, 3, 4, 5] }))}
+    ${section("Sessions")}
+    ${card("", "", table(["Date", "Duration", "Sets", "Reps", "Volume", "Avg HR", "Load"], S.slice().reverse().map((s) => ({
+      __row: s.id, cells: [fmt.dshort(s.date), fmt.n(s.min) + " min", s.sets ?? "–", s.reps ?? "–", s.volume ? fmt.n(s.volume) + " kg" : "–", s.hr ?? "–", fmt.n(s.load)] })),
+      { numCols: [1, 2, 3, 4, 5, 6], onclick: go }))}`;
+  const drawEx = () => {
+    charts = charts.filter((c) => { if (c.canvas.id === "e1rm") { c.destroy(); return false; } return true; });
+    const e = named.find((x) => x.name === $("#ex").value);
+    if (e) chart("e1rm", "line", e.e1rm_history.map(([dd]) => fmt.dshort(dd)), [trendLine("Best est. 1RM", e.e1rm_history.map(([, v]) => v), seriesColor(2))],
+      options({ yFmt: (v) => fmt.n(v, 0) + " kg" }));
+  };
+  if (named.length) { $("#ex").addEventListener("change", drawEx); drawEx(); }
+  const wv = d.weekly_volume.slice(-20);
+  chart("wvol", "bar", wv.map(([w]) => fmt.dshort(w)), [bars("Volume", wv.map(([, v]) => v), seriesColor(2))], options({ yFmt: (v) => fmt.n(v / 1000, 1) + " t" }));
+}
+
+// ================================================================== Recovery
+async function renderHealth(app) {
+  const [d, ov] = await Promise.all([api("/api/health"), api("/api/overview")]);
+  const D = d.days, last = D[D.length - 1] || {}, I = d.intraday;
+  const stageColors = { deep: css("--seq-5"), light: css("--seq-2"), rem: css("--series-7"), awake: css("--series-4") };
+  const st = last.sleep_stages || {};
+  const sleepParts = ["deep", "light", "rem", "awake"].map((k) => ({ value: st[k] || 0, color: stageColors[k],
+    ink: k === "awake" || k === "light" ? "#0b0b0b" : "#fff", label: k === "rem" ? "REM" : k[0].toUpperCase() + k.slice(1), text: fmt.hmin((st[k] || 0) * 60) }));
+  const scores = last.sleep_scores ? Object.entries(last.sleep_scores).filter(([, v]) => isNum(v)).map(([k, v]) =>
+    `<div><div class="lbl"><span>${k.replace("_score", "").replace(/^\w/, (c) => c.toUpperCase())}</span><b>${v}</b></div><div class="meter"><span style="width:${v}%"></span></div></div>`).join("") : "";
+  const multi = D.length > 1;
+  const hrvLevel = last.hrv_status === "balanced" ? ["good", "Balanced"] : last.hrv_status ? ["warning", last.hrv_status] : null;
+  const rhrDiff = isNum(last.rhr) && isNum(last.rhr_7d) ? last.rhr - last.rhr_7d : null;
+  const c1 = seriesColor(1);
+
+  app.innerHTML = `
+    ${head("Recovery", "Sleep, HRV, resting heart rate and stress from your watch")}
+    ${card("", "", insightList(ov.insights.filter((x) => x.area === "recovery"), 4) +
+      `<p class="muted" style="margin:12px 0 0;font-size:13.5px">Your watch keeps only the last day of this data. Sync every day or two and Zmena builds your long-term history — ${D.length} day(s) so far.</p>`)}
+    <div class="grid g4" style="margin-top:16px">
+      ${tile(term("hrv", "Overnight HRV"), (last.hrv ?? "–") + "<small>ms</small>", (hrvLevel ? chip(...hrvLevel) : "") + (last.hrv_baseline ? ` normal ${last.hrv_baseline[0]}–${last.hrv_baseline[1]}` : ""))}
+      ${tile(term("rhr"), (last.rhr ?? "–") + "<small>bpm</small>", isNum(rhrDiff) ? `${fmt.signed(rhrDiff)} vs your 7-day average` : "")}
+      ${tile("Sleep", isNum(last.sleep_h) ? fmt.n(last.sleep_h, 1) + "<small>h</small>" : "–", isNum(last.sleep_score) ? `score ${last.sleep_score} · ` + (last.sleep_h < 7 ? chip("warning", "Short") : chip("good", "Enough")) : "")}
+      ${tile("Stress (all day)", last.stress ?? "–", isNum(last.stress) ? chip(...(last.stress <= 25 ? ["good", "Resting"] : last.stress <= 50 ? ["info", "Low"] : last.stress <= 75 ? ["warning", "Medium"] : ["critical", "High"])) : "")}
+    </div>
+    ${section("Last night", d.intraday_date ? fmt.dshort(d.intraday_date) : "")}
+    <div class="grid g2">
+      ${card("Sleep stages", "", segmented(sleepParts) + `<div class="mini-bars" style="margin-top:16px">${scores}</div>`)}
+      ${card("Sleep timeline", "", canvas("hyp", "short"))}
+      ${card(term("hrv", "HRV during sleep"), "5-minute readings · shaded = your normal range", canvas("ihrv", "short"))}
+      ${card("Heart rate", "Around last night", canvas("ihr", "short"))}
+      ${card("Stress", "0–25 resting, 26–50 low, 51–75 medium, 76+ high", canvas("istress", "short"))}
+      ${card("Breathing rate and blood oxygen", `SpO₂ avg ${isNum(last.spo2) ? last.spo2 + "%" : "–"} · breathing avg ${isNum(last.resp) ? last.resp + " /min" : "–"}`, canvas("iresp", "xs") + `<div style="height:10px"></div>` + canvas("ispo2", "xs"))}
+    </div>
+    ${multi ? section("Trends") + `<div class="grid g2">
+      ${card(term("rhr"), "", canvas("trhr", "short"))}${card(term("hrv"), "Nightly average · shaded = normal range", canvas("thrv", "short"))}
+      ${card("Sleep score", "", canvas("tsleep", "short"))}${card("Daily stress", "", canvas("tstress", "short"))}</div>` : ""}`;
+
+  const tl = (arr) => arr.map(([t]) => fmt.hm(t));
+  if (I.hr) chart("ihr", "line", tl(I.hr), [line("Heart rate", I.hr.map(([, v]) => v), c1)], options({ yFmt: (v) => fmt.n(v) + " bpm", yTicks: 4 }));
+  if (I.stress) chart("istress", "bar", tl(I.stress), [{ ...bars("Stress", I.stress.map(([, v]) => v), c1), borderRadius: 1 }], options({ max: 100, yTicks: 4 }));
+  if (I.hrv) {
+    const b = last.hrv_baseline;
+    chart("ihrv", "line", tl(I.hrv), [line("HRV", I.hrv.map(([, v]) => v), c1)],
+      options({ yFmt: (v) => fmt.n(v) + " ms", yTicks: 4, band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }));
+  }
+  if (I.resp) chart("iresp", "line", tl(I.resp), [line("Breathing", I.resp.map(([, v]) => v), c1)], options({ yTicks: 3, yFmt: (v) => fmt.n(v) + "/min" }));
+  if (I.spo2) chart("ispo2", "line", tl(I.spo2), [dots("SpO₂", I.spo2.map(([, v]) => v), c1)], options({ max: 100, yTicks: 3, yFmt: (v) => fmt.n(v) + "%" }));
+  if (I.sleep && I.sleep.length) {
+    const lv = { awake: 3, rem: 2, light: 1, deep: 0 }, names = ["Deep", "Light", "REM", "Awake"], pts = [];
+    I.sleep.forEach(([t, l], k) => { pts.push([t, lv[l] ?? null]); const nx = I.sleep[k + 1]; if (nx) pts.push([nx[0] - 1, lv[l] ?? null]); });
+    chart("hyp", "line", pts.map(([t]) => fmt.hm(t)), [{ ...line("Stage", pts.map(([, v]) => v), c1), tension: 0, stepped: true }],
+      options({ min: -0.2, max: 3.2, yTicks: 4, yFmt: (v) => names[Math.round(v)] ?? "" }));
+  }
+  if (multi) {
+    const dl = D.map((x) => fmt.dshort(x.date)), b = last.hrv_baseline;
+    chart("trhr", "line", dl, [trendLine("Resting HR", D.map((x) => x.rhr), c1)], options({}));
+    chart("thrv", "line", dl, [trendLine("HRV", D.map((x) => x.hrv), c1)], options({ band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }));
+    chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }));
+    chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }));
+  }
+}
+
+// ================================================================== Nutrition
+async function renderNutrition(app) {
+  const [d, ov] = await Promise.all([api("/api/nutrition"), api("/api/overview")]);
+  const D = d.days, a7 = d.avg7, p = d.profile;
+  const weight = d.latest_trend || p.weight_kg;
+  const drop = `<div class="dropzone" id="drop"><b>Drop a MacroFactor export here</b>or click to choose a file (.xlsx or .csv)
+      <input type="file" id="file" accept=".xlsx,.xlsm,.csv" hidden></div><div id="drop-msg" class="muted" style="margin-top:10px"></div>`;
+  const how = `<ol class="steps"><li>In MacroFactor, open <b>More → Data Management → Data Export</b> (wording may vary by version).</li>
+      <li>Export to a spreadsheet and send it to this computer.</li><li>Drop it above. Re-import any time — days are updated, never duplicated.</li></ol>`;
+
+  if (!D.length) {
+    app.innerHTML = `${head("Nutrition", "Food, body weight and energy balance next to your training")}
+      <div class="grid g2">${card("Connect MacroFactor", "MacroFactor has no public API, so Zmena reads its data export.", drop + how)}
+      ${card("What you'll get", "", `<ul class="steps"><li><b>Energy balance</b> — intake vs MacroFactor's expenditure, next to your training load</li>
+        <li><b>Protein per kg</b> against the 1.6 g/kg muscle-building target</li><li><b>Weight trend</b> and weekly rate, with a warning when loss is fast enough to cost muscle</li>
+        <li><b>Fuel vs training</b> — are your hardest weeks under-fuelled?</li></ul>`)}</div>`;
+    wireDrop();
+    return;
+  }
+  const bal = isNum(a7.kcal) && isNum(a7.expenditure) ? a7.kcal - a7.expenditure : null;
+  const gkg = isNum(a7.protein) && weight ? a7.protein / weight : null;
+  const macroK = isNum(a7.protein) ? [a7.protein * 4, (a7.carbs || 0) * 4, (a7.fat || 0) * 9] : null;
+  const lbl = D.map((x) => fmt.dshort(x.date));
+  app.innerHTML = `
+    ${head("Nutrition", `${D.length} days imported · last ${fmt.dshort(D[D.length - 1].date)}`)}
+    ${card("", "", insightList(ov.insights.filter((x) => x.area === "nutrition"), 4))}
+    <div class="grid g4" style="margin-top:16px">
+      ${tile("Calories, 7-day avg", fmt.n(a7.kcal) + "<small>kcal</small>", isNum(a7.expenditure) ? `burning ~${fmt.n(a7.expenditure)} kcal` : "")}
+      ${tile(term("balance"), isNum(bal) ? fmt.signed(bal) + "<small>kcal/day</small>" : "–", isNum(bal) ? chip(...(bal < -750 ? ["warning", "Large deficit"] : bal < -150 ? ["info", "Deficit"] : bal > 400 ? ["warning", "Large surplus"] : bal > 150 ? ["info", "Surplus"] : ["good", "Maintenance"])) : "")}
+      ${tile(term("protein"), isNum(gkg) ? fmt.n(gkg, 1) + "<small>g/kg</small>" : "–", isNum(gkg) ? `${fmt.n(a7.protein)} g/day · ` + chip(...(gkg >= 1.6 ? ["good", "On target"] : ["warning", "Below 1.6"])) : "")}
+      ${tile("Trend weight", weight ? fmt.n(weight, 1) + "<small>kg</small>" : "–", isNum(d.weekly_rate_kg) ? `${fmt.signed(d.weekly_rate_kg, 2)} kg/week` : "")}
+    </div>
+    <div class="grid g2">
+      ${card("Calories in vs out", "Daily intake and MacroFactor's expenditure estimate", legend([[seriesColor(1), "Eaten"], [seriesColor(2), "Expenditure"]]) + canvas("kcal"))}
+      ${card("Body weight", "Daily scale weight (dots) and smoothed trend (line)", legend([[seriesColor(1), "Trend"], [seriesColor(3), "Scale"]]) + canvas("wt"))}
+      ${card(term("protein", "Protein"), weight ? `Grams per day · shaded = 1.6–2.2 g/kg for your weight (${fmt.n(1.6 * weight)}–${fmt.n(2.2 * weight)} g)` : "Grams per day", canvas("prot"))}
+      ${card(term("load", "Training load"), "Same days, for comparison with what you ate", canvas("tload"))}
+    </div>
+    ${macroK ? card("Where your calories come from", "7-day average", segmented([
+      { value: macroK[0], color: seriesColor(1), label: "Protein", text: `${fmt.n(a7.protein)} g` },
+      { value: macroK[1], color: seriesColor(4), ink: "#0b0b0b", label: "Carbs", text: `${fmt.n(a7.carbs)} g` },
+      { value: macroK[2], color: seriesColor(2), label: "Fat", text: `${fmt.n(a7.fat)} g` }])) : ""}
+    ${section("Update data")}${card("", "", drop)}`;
+  chart("kcal", "line", lbl, [line("Eaten", D.map((x) => x.kcal), seriesColor(1)), line("Expenditure", D.map((x) => x.expenditure), seriesColor(2))], options({ yFmt: (v) => fmt.n(v) }));
+  chart("wt", "line", lbl, [line("Trend", D.map((x) => x.trend), seriesColor(1)), dots("Scale", D.map((x) => x.weight), seriesColor(3))], options({ yFmt: (v) => fmt.n(v, 1) + " kg" }));
+  chart("prot", "bar", lbl, [bars("Protein", D.map((x) => x.protein), seriesColor(1))],
+    options({ yFmt: (v) => fmt.n(v) + " g", band: weight ? { from: 1.6 * weight, to: 2.2 * weight, color: alpha(css("--good"), 0.12) } : undefined }));
+  const LD = d.load || {}, lmap = Object.fromEntries((LD.dates || []).map((dd, k) => [dd, LD.load[k]]));
+  chart("tload", "bar", lbl, [bars("Load", D.map((x) => lmap[x.date] ?? 0), seriesColor(1))], options({}));
+  wireDrop();
+}
+function wireDrop() {
+  const dz = $("#drop"), input = $("#file"), msg = $("#drop-msg");
+  if (!dz) return;
+  const upload = async (f) => {
+    msg.textContent = `Importing ${f.name}…`;
+    const fd = new FormData(); fd.append("file", f);
+    const r = await fetch("/api/import/nutrition", { method: "POST", body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = j.detail || "Import failed"; return; }
+    if (!j.sheets.length) { msg.textContent = "No recognisable columns found. Share the file's header row and we'll map it."; return; }
+    msg.textContent = `Imported ${j.days} days.`;
+    setTimeout(route, 600);
+  };
+  dz.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => input.files[0] && upload(input.files[0]));
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
+}
+
+// ================================================================== Guide
+async function renderTraining(app) {
+  const [s, o] = await Promise.all([api("/api/science"), api("/api/overview")]);
+  const p = s.profile, z = s.friel_zones.map(Math.round), k = s.karvonen_zones;
+  const W = o.weekly.slice(-4);
+  const low = sum(W.map((w) => w.low_s)), all = sum(W.map((w) => w.low_s + w.mid_s + w.high_s));
+  const zc = zoneColors();
+  app.innerHTML = `<div class="prose" style="max-width:1000px">
+    ${head("Guide", "Your zones, how to use them, and how every number is calculated")}
+    ${section("Your heart-rate zones", `threshold HR ${p.lthr} bpm · max ${p.hr_max} · resting ${p.hr_rest}`)}
+    ${card("", "", table(["Zone", "Heart rate", "Feels like", "Use it for"], [
+      ["1 · Recovery", `under ${z[0]}`, "Very easy, full conversation", "Warm-ups, recovery days"],
+      ["2 · Aerobic", `${z[0]}–${z[1] - 1}`, "Easy, can talk in sentences", "Most of your running — builds the base"],
+      ["3 · Tempo", `${z[1]}–${z[2] - 1}`, "Steady, short phrases", "Marathon-pace work; use sparingly"],
+      ["4 · Threshold", `${z[2]}–${z[3] - 1}`, "Comfortably hard", "Threshold intervals"],
+      ["5 · Max", `${z[3]} and up`, "Hard, a few words", "VO₂max intervals, races"],
+    ].map((c, i) => ({ cells: [`<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${zc[i]};margin-right:8px"></span><b>${c[0]}</b>`, c[1], c[2], `<span class="muted">${c[3]}</span>`] })), { numCols: [1] }))}
+    <p class="muted" style="font-size:13.5px">Zones follow Joe Friel's method, based on your lactate-threshold heart rate. Heart-rate-reserve (Karvonen) alternative: 60–70% = ${k[1]}–${k[2]}, 70–80% = ${k[2]}–${k[3]}, 80–90% = ${k[3]}–${k[4]} bpm.</p>
+    ${section("How you've been training", "last 4 weeks, all activities with heart rate")}
+    ${card("", "Research on endurance athletes (Seiler) finds ~80% of time easy and ~20% hard works best.", segmented([
+      { value: low, color: zc[0], ink: "#0b0b0b", label: "Easy (zones 1–2)", text: fmt.hmin(low) },
+      { value: sum(W.map((w) => w.mid_s)), color: zc[2], label: "Moderate (zone 3)", text: fmt.hmin(sum(W.map((w) => w.mid_s))) },
+      { value: sum(W.map((w) => w.high_s)), color: zc[4], label: "Hard (zones 4–5)", text: fmt.hmin(sum(W.map((w) => w.high_s))) }]) +
+      (all ? `<p class="muted" style="margin:10px 0 0">Note: strength and breathwork count here too, and their heart rate is mostly low.</p>` : ""))}
+    ${section("How Zmena measures you")}
+    ${card("", "", `<div class="verdicts">${Object.keys(G).map((key) => verdictRow(`<b style="color:var(--text-primary)">${esc(G[key][0])}</b>`, "", null, `${esc(G[key][1])} <br><span style="opacity:.8">${esc(G[key][2])}</span>`)).join("")}</div>`)}
+  </div>`;
+}
+
+route();

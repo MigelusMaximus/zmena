@@ -1,0 +1,66 @@
+﻿# Zmena: product roadmap
+
+*See what's changing.* Brand: [BRAND.md](BRAND.md).
+
+## Vision
+**The training brain for people who already own a Garmin.** It reads everything the watch,
+your nutrition app and your workout app record, and turns that into one honest answer each day:
+*what should I do today, and is it working?* Free, local-first, no subscription.
+
+**Why we win against Strava:** Strava is a social feed with analytics behind a paywall. It barely
+understands strength training, ignores nutrition, and never tells you what to do next. We compete
+on depth (raw FIT decoding), the combined picture (training + recovery + nutrition) and plain-language coaching.
+
+## Who it is for (v1 persona)
+A hybrid athlete who lifts 3–4×/week, runs, tracks food in MacroFactor and logs lifts in a workout
+app. They want to get stronger and fitter without overreaching, and they don't want to learn the term CTL.
+
+## Product principles
+1. **Answer first, data second.** Every screen opens with a plain-language verdict; charts back it up.
+2. **Plain words, science underneath.** "Fitness", not "CTL"; the formula is one tap away, never hidden.
+3. **Every number has a meaning.** Show whether a value is good, normal or a warning, not just the value.
+4. **Your data stays yours.** Local files, open formats, no account.
+5. **Honest about uncertainty.** When a model disagrees with Garmin, show both and say why.
+
+## Team hats
+| Hat | Owns |
+|---|---|
+| Product | roadmap, priorities, what "done" means |
+| Design | readability, information hierarchy, charts that answer a question |
+| Engineering | sync, importers, data model, performance |
+| Sports science | formulas, thresholds, advice text, citations |
+
+## Roadmap
+
+### Sprint 1: "Make it readable, add nutrition" (done 2026-12-08; MacroFactor import waiting on a real export to verify)
+- [x] Design system v2: bigger type, stronger contrast, one accent colour per chart, full-height nav with icons
+- [x] Insights engine: a ranked list of plain-language findings (good / watch out / info) at the top of every page
+- [x] Glossary tooltips: every metric gets a plain name, a one-line meaning and the source
+- [x] Today page rebuilt around "what should I do today"
+- [x] Activity page: verdicts per metric group (effort, efficiency, running form), single-colour charts
+- [x] MacroFactor import (export file): calories, macros, weight, trend weight, expenditure
+- [x] Nutrition & body page: energy balance, protein per kg, weight trend vs training
+
+### Sprint 2: "Close the strength gap"
+- [ ] Workout-app import (MacroFactor Workouts / CSV): exercise names, sets, reps, load, RIR
+- [ ] Merge app sets with watch sessions by time, so watch HR plus app exercise names gives fully labelled lifts
+- [ ] Muscle-group volume per week vs the 10–20 hard-set guideline
+- [ ] Progression alerts (stalled lifts, new e1RM PRs)
+
+### Sprint 3: "Coach mode"
+- [ ] Weekly plan suggestion from readiness, form and goals
+- [ ] **Push structured workouts to the watch** (write workout FIT files to `GARMIN/NewFiles`): no Garmin Connect needed
+- [ ] Goals (race date, target weight, lift targets) with progress tracking
+- [ ] Weekly report: what went well, what to change
+
+### Backlog
+- Auto-sync when the watch is plugged in (tray app)
+- Garmin Connect / Strava export import for full history
+- Body Battery decoding, sleep-need model, HRV trend with smallest worthwhile change
+- Route heatmap, gear (shoe) mileage, calendar view
+- Phone-friendly view (PWA), notes and tags per activity
+
+## Decisions log
+- **2026-12-08** Local-first Python + SQLite + web UI. The DB is derived from archived FIT files, so it can always be rebuilt.
+- **2026-12-08** MacroFactor has no public API, so we import its in-app data export. The importer matches columns by name so format changes don't break it.
+- **2026-12-08** Renamed fitlog to Zmena (Slovak for *change*). Package `zmena`, command `python -m zmena`, database `data/zmena.db`.
