@@ -8,6 +8,9 @@ Zmena reads the raw FIT files from your watch and turns them into one answer eac
 - **Your athlete shape.** Engine, speed, strength, volume, consistency and recovery, compared with real population norms.
 - **Honest progress.** Goals with forecasts, 13 skills to unlock, and a plan-vs-reality calendar that doesn't punish you for moving a session.
 - **Lifting counts.** Heart rate can't see strength training, so Zmena uses how hard the session felt (session RPE).
+- **Progress check.** Your last 4 weeks, 12 weeks, 6 months or year as a short animated story: days, hours, records, your shape morphing from then to now. Every number is one the rest of the app agrees with.
+- **A library you can check.** Free videos and papers on lifting, running, recovery and breathing. Each one is graded by the evidence behind it, cites its studies, and says when we couldn't verify something. Zmena's own coaching rules are graded the same way. Video previews are fetched once by your own Zmena server and cached locally, so your browser never talks to YouTube, and you can switch them off.
+- **Charts you can dig into.** Time ranges, show or hide series, a table view, CSV export, full screen, and click a run to open it.
 
 Your data stays in `data/` on your computer.
 
@@ -20,6 +23,11 @@ Your data stays in `data/` on your computer.
 **Share what's changing.** One click turns your shape or your week into a 1200×630 card. It's drawn in your browser and nothing is uploaded.
 
 <p><img src="docs/img/share-shape.png" width="49%" alt="Athlete shape share card"> <img src="docs/img/share-week.png" width="49%" alt="Weekly report share card"></p>
+
+**See how far you've come.** The progress check plays your training back as a story and ends with a card you can share.
+
+<p><img src="docs/img/progress-days.png" width="24%" alt="Progress check: training days"> <img src="docs/img/progress-shape.png" width="24%" alt="Progress check: shape then and now"> <img src="docs/img/progress-finale.png" width="24%" alt="Progress check: your archetype"></p>
+<p><img src="docs/img/share-progress.png" width="49%" alt="Progress check share card"></p>
 
 ## Try it without a watch
 
@@ -41,7 +49,8 @@ python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
 
 Nutrition: drop a MacroFactor export (.xlsx/.csv) on the **Nutrition** page, or run `python -m zmena nutrition <file>`.
 
-Other commands: `import <folder>` (for example a Garmin Connect export), `rebuild`, `analyze`, `list`, `devices`.
+Other commands: `import <folder>` (for example a Garmin Connect export), `rebuild`, `analyze`, `list`, `devices`,
+`check-library` (re-verifies every Library link: video channels by YouTube oEmbed, papers by Crossref).
 
 **Sync every day or two.** The watch keeps only about the last day of all-day health data
 (sleep, HRV, stress, SpO2, resting HR). Zmena accumulates it, so history builds up from your first sync.
@@ -81,7 +90,8 @@ The formulas and their sources are in [zmena/science.py](zmena/science.py):
 ## Layout
 
 `zmena/garmin_mtp.py` handles the USB (MTP) sync · `parser.py` and `health.py` decode FIT files · `db.py` holds the SQLite schema ·
-`analytics.py` and `trends.py` compute the metrics · `web.py` and `static/` are the dashboard.
+`analytics.py` and `trends.py` compute the metrics · `progress.py` builds the progress check · `library.json` is the
+Library catalogue (edit it, then run `check-library`) · `web.py` and `static/` are the dashboard.
 The database is derived entirely from the archived originals in `data/fit/`, so `rebuild` is always safe.
 
 Brand: see [BRAND.md](BRAND.md).

@@ -677,6 +677,25 @@ def _end(d):
     return int(datetime.combine(d, datetime.max.time()).timestamp())
 
 
+def period_records(conn, ctx, t0, t1):
+    """Personal records set between t0 and t1: best efforts beaten, and estimated 1RMs above anything before t0."""
+    prs = []
+    for dist, label in ((1000, "1 km"), (1609.34, "1 mile"), (5000, "5 km"), (10000, "10 km"), (21097.5, "Half marathon")):
+        b = conn.execute("SELECT MIN(b.time_s), b.activity_id FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
+                         "WHERE abs(b.distance_m-?)<0.5 AND a.start_time_t BETWEEN ? AND ?", (dist, t0, t1)).fetchone()
+        prev = conn.execute("SELECT MIN(b.time_s) FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
+                            "WHERE abs(b.distance_m-?)<0.5 AND a.start_time_t <= ?", (dist, t0)).fetchone()[0]
+        if b[0] and (prev is None or b[0] < prev):
+            prs.append({"what": label, "time_s": b[0], "previous_s": prev, "activity_id": b[1]})
+    for key, name in (("squat", "Squat"), ("bench_press", "Bench press"), ("deadlift", "Deadlift")):
+        w = lift_e1rm(conn, key, t0, t1, ctx["weight_kg"])
+        prev = lift_e1rm(conn, key, 0, t0, ctx["weight_kg"])
+        if w and (prev is None or w > prev + 0.5):
+            prs.append({"what": f"{name} (est. 1RM)", "kg": round(w, 1), "previous_kg": prev and round(prev, 1)})
+
+    return prs
+
+
 def weekly_report(conn):
     """Last complete Monday-Sunday week compared with the four before it."""
     ctx = _ctx(conn)
@@ -707,19 +726,7 @@ def weekly_report(conn):
     unlocked = [{"name": s["name"], "level": s["level"]} for s in skills(conn, "hybrid", ctx, t1)
                 if s["level"] > sk0[s["id"]]["level"]]
 
-    prs = []
-    for dist, label in ((1000, "1 km"), (1609.34, "1 mile"), (5000, "5 km"), (10000, "10 km"), (21097.5, "Half marathon")):
-        b = conn.execute("SELECT MIN(b.time_s), b.activity_id FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
-                         "WHERE abs(b.distance_m-?)<0.5 AND a.start_time_t BETWEEN ? AND ?", (dist, t0, t1)).fetchone()
-        prev = conn.execute("SELECT MIN(b.time_s) FROM best_efforts b JOIN activities a ON a.id=b.activity_id "
-                            "WHERE abs(b.distance_m-?)<0.5 AND a.start_time_t <= ?", (dist, t0)).fetchone()[0]
-        if b[0] and (prev is None or b[0] < prev):
-            prs.append({"what": label, "time_s": b[0], "previous_s": prev, "activity_id": b[1]})
-    for key, name in (("squat", "Squat"), ("bench_press", "Bench press"), ("deadlift", "Deadlift")):
-        w = lift_e1rm(conn, key, t0, t1, ctx["weight_kg"])
-        prev = lift_e1rm(conn, key, 0, t0, ctx["weight_kg"])
-        if w and (prev is None or w > prev + 0.5):
-            prs.append({"what": f"{name} (est. 1RM)", "kg": round(w, 1), "previous_kg": prev and round(prev, 1)})
+    prs = period_records(conn, ctx, t0, t1)
 
     # one-line verdict
     if not week:

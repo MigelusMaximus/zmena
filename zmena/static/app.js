@@ -147,9 +147,10 @@ Chart.register({ // vertical crosshair at the hovered index (line charts)
   },
 });
 
+const optFmt = new WeakMap(); // options object -> its value formatter, so the table view shows the same units
 function options({ yFmt, legend = false, stacked = false, reverse = false, min, max, band, xMax = 7, tipTitle, yTicks = 5 } = {}) {
   const text2 = css("--text-secondary");
-  return {
+  const o = {
     responsive: true, maintainAspectRatio: false, animation: false,
     interaction: { mode: "index", intersect: false },
     plugins: {
@@ -167,11 +168,13 @@ function options({ yFmt, legend = false, stacked = false, reverse = false, min, 
     },
     scales: {
       x: { stacked, grid: { display: false }, border: { color: css("--axis") },
-        ticks: { color: text2, maxTicksLimit: xMax, maxRotation: 0, autoSkip: true } },
+        ticks: { color: text2, maxTicksLimit: xMax, maxRotation: 0, autoSkip: true, autoSkipPadding: 14 } },
       y: { stacked, reverse, min, max, grid: { color: css("--grid") }, border: { display: false },
         ticks: { color: text2, maxTicksLimit: yTicks, callback: (v) => (yFmt ? yFmt(v) : fmt.n(v, Number.isInteger(v) ? 0 : 1)) } },
     },
   };
+  if (yFmt) optFmt.set(o, yFmt);
+  return o;
 }
 const line = (label, data, color, fill = false) => ({
   label, data, borderColor: color, backgroundColor: fill ? alpha(color, 0.1) : color, fill,
@@ -186,7 +189,9 @@ const bars = (label, data, color, stacked = false) => ({
   label, data, backgroundColor: color, maxBarThickness: 24, borderSkipped: "start",
   borderRadius: stacked ? 0 : { topLeft: 4, topRight: 4 }, borderColor: css("--surface-1"), borderWidth: stacked ? { top: 2 } : 0,
 });
-function chart(id, type, labels, datasets, opts) {
+// meta (optional): { dates: ISO date per point -> time-range chips; ids: activity id per point -> click opens it;
+//   range: default range key; group: charts that share x (and hover sync) change range together; name: for the CSV }
+function chart(id, type, labels, datasets, opts, meta = {}) {
   const el = document.getElementById(id);
   if (!el) return null;
   const hasData = datasets.some((d) => (d.data || []).some((v) => isNum(v) || (v && isNum(v.y))));
@@ -195,10 +200,173 @@ function chart(id, type, labels, datasets, opts) {
     el.parentElement.innerHTML = `<div class="chart-empty">No data yet<span>Your watch hasn't recorded this.</span></div>`;
     return null;
   }
+  if (meta.ids && opts.plugins?.tooltip) {
+    opts.onClick = (e, _els, ch) => {
+      const p = ch.getElementsAtEventForMode(e, "index", { intersect: false }, false)[0];
+      const aid = p && meta.ids[(cmeta.get(ch).off || 0) + p.index];
+      if (aid != null) location.hash = `#/activity/${aid}`;
+    };
+    opts.plugins.tooltip.callbacks.footer = () => "Click to open";
+    opts.plugins.tooltip.footerColor = css("--text-tertiary");
+    opts.plugins.tooltip.footerFont = { weight: "400", size: 11.5 };
+    el.style.cursor = "pointer";
+  }
   const c = new Chart(el, { type, data: { labels, datasets }, options: opts });
   charts.push(c);
+  cmeta.set(c, { id, ...meta, defRange: meta.range, range: undefined, off: 0, fmt: optFmt.get(opts), // range: what's applied now
+    full: { labels: labels.slice(), data: datasets.map((d) => (d.data || []).slice()),
+      bg: datasets.map((d) => (Array.isArray(d.backgroundColor) ? d.backgroundColor.slice() : null)) } });
+  chartTools(c, el);
   return c;
 }
+
+// ------------------------------------------------------------------ chart tools: range, legend toggles, table, CSV, full screen
+const cmeta = new WeakMap();
+const RANGES = [["4W", 28], ["3M", 91], ["6M", 182], ["1Y", 365], ["All", 0]];
+const RANGE_KEY = (id) => `zmena.range.${id}`;
+const TOOL_SVG = {
+  table: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2zM2 6.3h12M2 9.6h12M6 3v10"/></svg>',
+  csv: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M3 13h10"/></svg>',
+  expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>',
+  chart: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13 6 8l3 3 5-7"/></svg>',
+};
+const isoDaysAgo = (n) => { const t = new Date(); t.setDate(t.getDate() - n); return localIso(t); };
+const localIso = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+const groupCharts = (c) => { const g = cmeta.get(c).group; return g ? charts.filter((o) => cmeta.get(o)?.group === g) : [c]; };
+
+function rangeStart(dates, days) {
+  if (!days) return 0;
+  const cut = isoDaysAgo(days), i = dates.findIndex((d) => d > cut);
+  return i < 0 ? dates.length : i;
+}
+function applyRange(c, key, only = false) {
+  for (const ch of only ? [c] : groupCharts(c)) {
+    const m = cmeta.get(ch), days = (RANGES.find((r) => r[0] === key) || RANGES[4])[1];
+    const i = m.dates ? rangeStart(m.dates, days) : 0;
+    m.off = i; m.range = key;
+    ch.data.labels = m.full.labels.slice(i);
+    ch.data.datasets.forEach((ds, k) => { ds.data = m.full.data[k].slice(i); if (m.full.bg[k]) ds.backgroundColor = m.full.bg[k].slice(i); });
+    ch.update("none");
+    const tbl = ch.canvas.closest(".chart-box")?.nextElementSibling;
+    if (tbl?.classList.contains("ctable") && !tbl.hidden) tbl.innerHTML = chartTableHtml(ch);
+  }
+}
+function chartRows(c) { // what's on screen now: the selected range, every series
+  const m = cmeta.get(c), ds = c.data.datasets;
+  return c.data.labels.map((l, i) => ({ label: l, date: m.dates ? m.dates[m.off + i] : null, id: m.ids ? m.ids[m.off + i] : null,
+    values: ds.map((d) => { const v = d.data[i]; return v && typeof v === "object" ? v.y : v; }) }));
+}
+function chartTableHtml(c) {
+  const m = cmeta.get(c), f = m.fmt || ((v) => fmt.n(v, Math.abs(v) < 10 ? 2 : 1));
+  const rows = chartRows(c).reverse(); // newest first
+  const head = `<tr><th>${m.dates ? "Date" : ""}</th>${c.data.datasets.map((d) => `<th class="num">${esc(d.label)}</th>`).join("")}</tr>`;
+  const body = rows.map((r) => `<tr${r.id != null ? ` class="click" onclick="${go(r.id)}"` : ""}><td>${esc(String(r.label))}</td>${
+    r.values.map((v) => `<td class="num">${isNum(v) ? esc(f(v)) : "–"}</td>`).join("")}</tr>`).join("");
+  return `<table class="tbl"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+function chartCsv(c) {
+  const q = (s) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const m = cmeta.get(c), rows = chartRows(c);
+  const head = [m.dates ? "date" : "label", ...c.data.datasets.map((d) => d.label)];
+  return [head, ...rows.map((r) => [r.date || String(r.label), ...r.values.map((v) => (isNum(v) ? String(v) : ""))])]
+    .map((r) => r.map((x) => q(String(x))).join(",")).join("\r\n") + "\r\n";
+}
+function downloadText(name, text, type = "text/csv") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: type + ";charset=utf-8" })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function chartTools(c, el) {
+  const m = cmeta.get(c), box = el.closest(".chart-box"), cardEl = box && box.closest(".card");
+  if (!box || !cardEl) return;
+  const old = box.previousElementSibling?.classList.contains("ctools") ? box.previousElementSibling : null; // a redraw replaces its tools
+  if (old) { const ol = old.querySelector(".legend"); if (ol) box.before(ol); old.remove(); }
+  if (box.nextElementSibling?.classList.contains("ctable")) box.nextElementSibling.remove();
+  box.hidden = false;
+  const lead = groupCharts(c)[0], first = lead === c; // a group shares one range control
+  if (!first && cmeta.get(lead).range) applyRange(c, cmeta.get(lead).range, true); // drawn after the leader: catch up
+  const span = m.dates && m.dates.length > 1 ? (Date.now() - new Date(m.dates[0] + "T12:00:00")) / 864e5 : 0;
+  const ranges = span > 35 && first ? RANGES.filter(([, d]) => !d || (d < span && rangeStart(m.dates, d) < m.dates.length - 1)) : [];
+  const bar = document.createElement("div");
+  bar.className = "ctools";
+  const name = m.name || cardEl.querySelector("h2")?.textContent.trim() || m.id;
+  bar.innerHTML = `${ranges.length > 2 ? `<div class="crange" role="group" aria-label="Time range">${ranges.map(([k]) =>
+      `<button type="button" data-r="${k}">${k}</button>`).join("")}</div>` : ""}<span class="sp"></span>
+    <button type="button" class="cbtn" data-t="table" aria-pressed="false" aria-label="Show as table: ${esc(name)}" title="Table">${TOOL_SVG.table}</button>
+    <button type="button" class="cbtn" data-t="csv" aria-label="Download CSV: ${esc(name)}" title="Download CSV">${TOOL_SVG.csv}</button>
+    ${first ? `<button type="button" class="cbtn" data-t="expand" aria-label="Full screen: ${esc(name)}" title="Full screen">${TOOL_SVG.expand}</button>` : ""}`;
+  // the card's static legend, if it sits right above this chart, moves into the bar and becomes series toggles
+  const lg = box.previousElementSibling?.classList.contains("legend") ? box.previousElementSibling : null;
+  if (lg && c.data.datasets.length > 1) {
+    lg.querySelectorAll("span").forEach((s, k) => {
+      if (k >= c.data.datasets.length) return;
+      const b = document.createElement("button"); b.type = "button"; b.className = "lg-t"; b.innerHTML = s.innerHTML;
+      b.setAttribute("aria-pressed", "true"); b.title = "Show or hide this series";
+      b.addEventListener("click", () => {
+        const on = c.isDatasetVisible(k), shown = c.data.datasets.filter((_d, j) => c.isDatasetVisible(j)).length;
+        if (on && shown === 1) return; // keep at least one series on screen
+        c.setDatasetVisibility(k, !on); c.update(); b.setAttribute("aria-pressed", String(!on));
+      });
+      s.replaceWith(b);
+    });
+  }
+  if (lg) bar.prepend(lg);
+  box.before(bar);
+  const tbl = document.createElement("div"); tbl.className = "ctable"; tbl.hidden = true; box.after(tbl);
+
+  const setRange = (k) => {
+    bar.querySelectorAll("[data-r]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.r === k)));
+    applyRange(c, k);
+  };
+  bar.querySelectorAll("[data-r]").forEach((b) => b.addEventListener("click", () => {
+    try { localStorage.setItem(RANGE_KEY(m.id), b.dataset.r); } catch { /* private mode */ }
+    setRange(b.dataset.r);
+  }));
+  if (ranges.length > 2) {
+    let saved = null; try { saved = localStorage.getItem(RANGE_KEY(m.id)); } catch { /* ignore */ }
+    const want = [saved, m.defRange, "All"].find((k) => k && ranges.some((r) => r[0] === k));
+    if (want !== "All") setRange(want); else { m.range = "All"; bar.querySelector('[data-r="All"]').setAttribute("aria-pressed", "true"); }
+  }
+  bar.querySelector('[data-t="table"]').addEventListener("click", (e) => {
+    const b = e.currentTarget, show = tbl.hidden;
+    if (show) { tbl.innerHTML = chartTableHtml(c); tbl.style.setProperty("--h", Math.max(box.offsetHeight, 200) + "px"); }
+    tbl.hidden = !show; box.hidden = show;
+    b.setAttribute("aria-pressed", String(show)); b.innerHTML = show ? TOOL_SVG.chart : TOOL_SVG.table;
+    b.title = show ? "Chart" : "Table"; b.setAttribute("aria-label", `${show ? "Show as chart" : "Show as table"}: ${name}`);
+  });
+  bar.querySelector('[data-t="csv"]').addEventListener("click", () =>
+    downloadText(`zmena-${(name || m.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}${m.range && m.range !== "All" ? "-" + m.range.toLowerCase() : ""}.csv`, chartCsv(c)));
+  bar.querySelector('[data-t="expand"]')?.addEventListener("click", () => toggleExpand(cardEl));
+}
+// Full screen moves the card to <body> (an animated page wrapper would otherwise trap position:fixed)
+// and leaves a placeholder of the same size so the page doesn't jump; closing puts it back.
+function toggleExpand(cardEl, force) {
+  const on = force ?? !cardEl.classList.contains("c-expanded");
+  document.querySelectorAll(".c-expanded").forEach((x) => { if (x !== cardEl) toggleExpand(x, false); });
+  document.body.classList.toggle("c-exp-open", on);
+  if (on && !cardEl.classList.contains("c-expanded")) {
+    const ph = document.createElement("div"); ph.className = "c-placeholder"; ph.style.height = cardEl.offsetHeight + "px";
+    cardEl.before(ph); cardEl._ph = ph; document.body.appendChild(cardEl); cardEl.classList.add("c-expanded");
+    cardEl.setAttribute("role", "dialog"); cardEl.setAttribute("aria-modal", "true");
+  } else if (!on && cardEl.classList.contains("c-expanded")) {
+    cardEl.classList.remove("c-expanded"); cardEl.removeAttribute("role"); cardEl.removeAttribute("aria-modal");
+    if (cardEl._ph?.isConnected) cardEl._ph.replaceWith(cardEl); else cardEl.remove(); // the page changed underneath: drop it
+    cardEl._ph = null;
+  }
+  cardEl.querySelectorAll('[data-t="expand"]').forEach((b) => {
+    b.innerHTML = on ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>' : TOOL_SVG.expand;
+    b.title = on ? "Close full screen" : "Full screen"; b.setAttribute("aria-pressed", String(on));
+  });
+  if (on) cardEl.querySelector('[data-t="expand"]')?.focus();
+}
+document.addEventListener("keydown", (e) => {
+  const x = document.querySelector(".c-expanded");
+  if (e.key === "Escape" && x) toggleExpand(x, false);
+});
+document.addEventListener("click", (e) => { // the backdrop is body::after, so a click on it lands on <body>
+  if (e.target === document.body && document.body.classList.contains("c-exp-open")) document.querySelectorAll(".c-expanded").forEach((x) => toggleExpand(x, false));
+});
+window.addEventListener("hashchange", () => document.querySelectorAll(".c-expanded").forEach((x) => toggleExpand(x, false)));
 function syncHover(group) { // hovering one chart highlights the same index on the others
   group = group.filter(Boolean);
   group.forEach((c) => {
@@ -273,7 +441,7 @@ const V = {
 
 // ================================================================== router & theme
 const routes = { "": renderToday, today: renderToday, activities: renderActivities, activity: renderActivity,
-  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals, plan: renderPlan };
+  running: renderRunning, strength: renderStrength, health: renderHealth, nutrition: renderNutrition, training: renderTraining, profile: renderProfile, goals: renderGoals, plan: renderPlan, learn: renderLearn, progress: renderProgress };
 async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
   const current = name === "activity" ? "activities" : name === "today" ? "" : name;
@@ -368,7 +536,7 @@ function todayHero(plan, r, adh, rv) {
       ${st || meta ? `<div class="th-meta">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span> <span>${esc(adh.note)}</span>` : esc(meta)}</div>` : ""}
       <p class="th-advice">${esc(todayHeadline(plan, r, adh))}</p>
       ${t.steps.length && !st ? `<ul class="th-steps">${t.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-      <div class="th-acts"><a class="btn" href="#/plan">See the week</a>
+      <div class="th-acts"><a class="btn" href="#/plan">See the week</a>${learnLink(t.kind)}
         ${isNum(r.recovery_left_h) && r.recovery_left_h > 0 ? `<span class="th-rec">Garmin recovery: ${fmt.n(r.recovery_left_h)} h left</span>` : ""}</div>
     </div>
     <div class="th-side">
@@ -445,6 +613,8 @@ async function renderToday(app) {
   app.innerHTML = `
     ${head(greet, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}
     ${todayHero(plan, r, todayAdh, rv)}
+    <a class="pc-cta" href="#/progress/4"><span class="pc-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+      <span><b>Play your progress check</b><span class="muted">Your last 4 weeks as a one-minute story</span></span></a>
 
     ${d.rpe_prompt ? card("How hard was your last lift?",
       `${fmt.rel(d.rpe_prompt.start_time_t)} · ${d.rpe_prompt.minutes} min of strength. Heart rate can't see lifting, so how hard it felt sets its training load.`,
@@ -463,13 +633,13 @@ async function renderToday(app) {
       ${tile(term("acwr"), fmt.n(L.acwr[i], 2) + "<small>×</small>", av ? chip(av[0], av[1]) : "")}
     </div>
     <div class="grid g-2-1">
-      ${card("Fitness and fatigue", "Last 4 months. Fitness rises when you train consistently; fatigue spikes after hard weeks.",
+      ${card("Fitness and fatigue", "Fitness rises when you train consistently; fatigue spikes after hard weeks.",
         legend([[seriesColor(1), "Fitness"], [seriesColor(2), "Fatigue"]]) + canvas("pmc") +
         `<div style="margin-top:14px"><div class="card-sub" style="margin:0 0 6px">${term("form")} — above zero is fresh, below is tired</div>${canvas("tsb", "xs")}</div>`)}
       ${card("Recent activities", "", activityRows(d.recent))}
     </div>
     <div class="grid g2">
-      ${card("Training time per week", "Hours by activity type, last 12 weeks",
+      ${card("Training time per week", "Hours by activity type",
         legend(SPORT_GROUPS.map((g) => [seriesColor(g.slot), g.label])) + canvas("weekly"))}
       ${card(term("load", "Daily training load"), "Last 6 weeks. Shaded band = 80–130% of your average day in this period.", canvas("dload"))}
     </div>`;
@@ -477,19 +647,19 @@ async function renderToday(app) {
   wireRpe(app);
   const moreBtn = $("#more-ins");
   if (moreBtn) moreBtn.addEventListener("click", () => { moreBtn.parentElement.innerHTML = insightList(d.insights, 99); });
-  const n = Math.min(120, L.dates.length), s = L.dates.length - n;
-  const lbl = L.dates.slice(s).map(fmt.dshort);
-  const pmc = chart("pmc", "line", lbl, [line("Fitness", L.ctl.slice(s), seriesColor(1), true), line("Fatigue", L.atl.slice(s), seriesColor(2))], options({}));
-  const tsb = L.tsb.slice(s);
+  const lbl = L.dates.map(fmt.dshort), pm = { dates: L.dates, group: "pmc", range: "3M" }; // whole history; range chips pick the window
+  const pmc = chart("pmc", "line", lbl, [line("Fitness", L.ctl, seriesColor(1), true), line("Fatigue", L.atl, seriesColor(2))], options({}),
+    { ...pm, name: "Fitness and fatigue" });
+  const tsb = L.tsb;
   const tsbChart = chart("tsb", "bar", lbl, [{ ...bars("Form", tsb, tsb.map((v) => (v >= 0 ? css("--div-pos") : css("--div-neg")))), maxBarThickness: 6, borderRadius: 2 }],
-    options({ yTicks: 3, xMax: 6 }));
+    options({ yTicks: 3, xMax: 6 }), { ...pm, name: "Form" });
   syncHover([pmc, tsbChart]);
 
-  const W = d.weekly.slice(-12), wl = W.map((w) => fmt.dshort(w.week));
+  const W = d.weekly, wl = W.map((w) => fmt.dshort(w.week));
   const hoursFor = (g) => W.map((w) => Object.entries(w.hours).reduce((acc, [k, v]) =>
     acc + ((SPORT_GROUPS.some((x) => x.key === k) ? k : "other") === g.key ? v : 0), 0));
   chart("weekly", "bar", wl, SPORT_GROUPS.map((g) => bars(g.label, hoursFor(g), seriesColor(g.slot), true)),
-    options({ stacked: true, yFmt: (v) => fmt.n(v, v < 10 ? 1 : 0) + " h" }));
+    options({ stacked: true, yFmt: (v) => fmt.n(v, v < 10 ? 1 : 0) + " h" }), { dates: W.map((w) => w.week), range: "3M" });
   const s42 = Math.max(0, L.dates.length - 42);
   const recent = L.load.slice(s42), avg = sum(recent) / recent.length;
   chart("dload", "bar", L.dates.slice(s42).map(fmt.dshort), [bars("Load", recent, seriesColor(1))],
@@ -776,19 +946,20 @@ async function renderRunning(app) {
 
   const R2 = R.filter((r) => r.km >= 2); // trend charts skip warm-up fragments and test files
   const lbl = R2.map((r) => fmt.dshort(r.date)), c1 = seriesColor(1);
-  chart("vo2", "line", lbl, [line("Garmin VO₂max", R2.map((r) => r.vo2max), c1), dots("VDOT", R2.map((r) => r.vdot), seriesColor(2))], options({}));
-  chart("ef", "line", lbl, [trendLine("Efficiency", R2.map((r) => r.ef), c1)], options({ yFmt: (v) => fmt.n(v, 2) }));
+  const runs = (rs) => ({ dates: rs.map((r) => r.date), ids: rs.map((r) => r.id) }), rm = runs(R2); // each point is a run: click opens it
+  chart("vo2", "line", lbl, [line("Garmin VO₂max", R2.map((r) => r.vo2max), c1), dots("VDOT", R2.map((r) => r.vdot), seriesColor(2))], options({}), rm);
+  chart("ef", "line", lbl, [trendLine("Efficiency", R2.map((r) => r.ef), c1)], options({ yFmt: (v) => fmt.n(v, 2) }), rm);
   const DR = R2.filter((r) => isNum(r.decoupling));
   chart("dec", "bar", DR.map((r) => fmt.dshort(r.date)), [bars("HR drift", DR.map((r) => r.decoupling), c1)],
-    options({ yFmt: (v) => fmt.n(v, 0) + "%", band: { from: 0, to: 5, color: alpha(css("--good"), 0.12) } }));
+    options({ yFmt: (v) => fmt.n(v, 0) + "%", band: { from: 0, to: 5, color: alpha(css("--good"), 0.12) } }), runs(DR));
   const wk = {};
   R.forEach((r) => { const dt = new Date(r.date + "T12:00:00"); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); const k = dt.toISOString().slice(0, 10); wk[k] = (wk[k] || 0) + r.km; });
   const wkeys = Object.keys(wk).sort();
-  chart("wkm", "bar", wkeys.map(fmt.dshort), [bars("Distance", wkeys.map((k) => wk[k]), c1)], options({ yFmt: (v) => fmt.n(v, 0) + " km" }));
-  chart("cad", "line", lbl, [trendLine("Cadence", R2.map((r) => r.cadence), c1)], options({ xMax: 3, yTicks: 4 }));
-  chart("gct", "line", lbl, [trendLine("Ground contact", R2.map((r) => r.gct_ms), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v) + " ms" }));
-  chart("vo", "line", lbl, [trendLine("Bounce", R2.map((r) => r.vo_mm && r.vo_mm / 10), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 1) + " cm" }));
-  chart("step", "line", lbl, [trendLine("Step length", R2.map((r) => r.step_mm && r.step_mm / 1000), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 2) + " m" }));
+  chart("wkm", "bar", wkeys.map(fmt.dshort), [bars("Distance", wkeys.map((k) => wk[k]), c1)], options({ yFmt: (v) => fmt.n(v, 0) + " km" }), { dates: wkeys });
+  chart("cad", "line", lbl, [trendLine("Cadence", R2.map((r) => r.cadence), c1)], options({ xMax: 3, yTicks: 4 }), rm);
+  chart("gct", "line", lbl, [trendLine("Ground contact", R2.map((r) => r.gct_ms), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v) + " ms" }), rm);
+  chart("vo", "line", lbl, [trendLine("Bounce", R2.map((r) => r.vo_mm && r.vo_mm / 10), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 1) + " cm" }), rm);
+  chart("step", "line", lbl, [trendLine("Step length", R2.map((r) => r.step_mm && r.step_mm / 1000), c1)], options({ xMax: 3, yTicks: 4, yFmt: (v) => fmt.n(v, 2) + " m" }), rm);
 }
 
 // ================================================================== Strength
@@ -825,11 +996,12 @@ async function renderStrength(app) {
     charts = charts.filter((c) => { if (c.canvas.id === "e1rm") { c.destroy(); return false; } return true; });
     const e = named.find((x) => x.name === $("#ex").value);
     if (e) chart("e1rm", "line", e.e1rm_history.map(([dd]) => fmt.dshort(dd)), [trendLine("Best est. 1RM", e.e1rm_history.map(([, v]) => v), seriesColor(2))],
-      options({ yFmt: (v) => fmt.n(v, 0) + " kg" }));
+      options({ yFmt: (v) => fmt.n(v, 0) + " kg" }), { dates: e.e1rm_history.map(([dd]) => dd), name: `${e.name} estimated 1RM` });
   };
   if (named.length) { $("#ex").addEventListener("change", drawEx); drawEx(); }
-  const wv = d.weekly_volume.slice(-20);
-  chart("wvol", "bar", wv.map(([w]) => fmt.dshort(w)), [bars("Volume", wv.map(([, v]) => v), seriesColor(2))], options({ yFmt: (v) => fmt.n(v / 1000, 1) + " t" }));
+  const wv = d.weekly_volume;
+  chart("wvol", "bar", wv.map(([w]) => fmt.dshort(w)), [bars("Volume", wv.map(([, v]) => v), seriesColor(2))], options({ yFmt: (v) => fmt.n(v / 1000, 1) + " t" }),
+    { dates: wv.map(([w]) => w), range: "6M" });
 }
 
 // ================================================================== Recovery
@@ -885,13 +1057,13 @@ async function renderHealth(app) {
     I.sleep.forEach(([t, l], k) => { pts.push([t, lv[l] ?? null]); const nx = I.sleep[k + 1]; if (nx) pts.push([nx[0] - 1, lv[l] ?? null]); });
     chart("hyp", "line", pts.map(([t]) => fmt.hm(t)), [{ ...line("Stage", pts.map(([, v]) => v), c1), tension: 0, stepped: true }],
       options({ min: -0.2, max: 3.2, yTicks: 4, yFmt: (v) => names[Math.round(v)] ?? "" }));
-  }
+  } else chart("hyp", "line", [], [{ data: [] }], options({})); // says "No data yet" instead of leaving a blank box
   if (multi) {
-    const dl = D.map((x) => fmt.dshort(x.date)), b = last.hrv_baseline;
-    chart("trhr", "line", dl, [trendLine("Resting HR", D.map((x) => x.rhr), c1)], options({}));
-    chart("thrv", "line", dl, [trendLine("HRV", D.map((x) => x.hrv), c1)], options({ band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }));
-    chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }));
-    chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }));
+    const dl = D.map((x) => fmt.dshort(x.date)), b = last.hrv_baseline, dm = { dates: D.map((x) => x.date) };
+    chart("trhr", "line", dl, [trendLine("Resting HR", D.map((x) => x.rhr), c1)], options({}), dm);
+    chart("thrv", "line", dl, [trendLine("HRV", D.map((x) => x.hrv), c1)], options({ band: b ? { from: b[0], to: b[1], color: alpha(css("--good"), 0.12) } : undefined }), dm);
+    chart("tsleep", "bar", dl, [bars("Sleep score", D.map((x) => x.sleep_score), c1)], options({ max: 100 }), dm);
+    chart("tstress", "bar", dl, [bars("Stress", D.map((x) => x.stress), c1)], options({ max: 100 }), dm);
   }
 }
 
@@ -938,12 +1110,13 @@ async function renderNutrition(app) {
       { value: macroK[1], color: seriesColor(4), ink: "#0b0b0b", label: "Carbs", text: `${fmt.n(a7.carbs)} g` },
       { value: macroK[2], color: seriesColor(2), label: "Fat", text: `${fmt.n(a7.fat)} g` }])) : ""}
     ${section("Update data")}${card("", "", drop)}`;
-  chart("kcal", "line", lbl, [line("Eaten", D.map((x) => x.kcal), seriesColor(1)), line("Expenditure", D.map((x) => x.expenditure), seriesColor(2))], options({ yFmt: (v) => fmt.n(v) }));
-  chart("wt", "line", lbl, [line("Trend", D.map((x) => x.trend), seriesColor(1)), dots("Scale", D.map((x) => x.weight), seriesColor(3))], options({ yFmt: (v) => fmt.n(v, 1) + " kg" }));
+  const nm = { dates: D.map((x) => x.date) };
+  chart("kcal", "line", lbl, [line("Eaten", D.map((x) => x.kcal), seriesColor(1)), line("Expenditure", D.map((x) => x.expenditure), seriesColor(2))], options({ yFmt: (v) => fmt.n(v) }), nm);
+  chart("wt", "line", lbl, [line("Trend", D.map((x) => x.trend), seriesColor(1)), dots("Scale", D.map((x) => x.weight), seriesColor(3))], options({ yFmt: (v) => fmt.n(v, 1) + " kg" }), nm);
   chart("prot", "bar", lbl, [bars("Protein", D.map((x) => x.protein), seriesColor(1))],
-    options({ yFmt: (v) => fmt.n(v) + " g", band: weight ? { from: 1.6 * weight, to: 2.2 * weight, color: alpha(css("--good"), 0.12) } : undefined }));
+    options({ yFmt: (v) => fmt.n(v) + " g", band: weight ? { from: 1.6 * weight, to: 2.2 * weight, color: alpha(css("--good"), 0.12) } : undefined }), nm);
   const LD = d.load || {}, lmap = Object.fromEntries((LD.dates || []).map((dd, k) => [dd, LD.load[k]]));
-  chart("tload", "bar", lbl, [bars("Load", D.map((x) => lmap[x.date] ?? 0), seriesColor(1))], options({}));
+  chart("tload", "bar", lbl, [bars("Load", D.map((x) => lmap[x.date] ?? 0), seriesColor(1))], options({}), nm);
   wireDrop();
 }
 function wireDrop() {
@@ -1099,7 +1272,7 @@ async function renderProfile(app) {
         ${d.focus ? `<div class="focus"><div class="label">Focus next: ${esc(d.focus.label)}</div><p>${esc(d.focus.text)}</p></div>` : ""}
         <div class="label" style="margin-top:18px">Biggest change in ${d.weeks_back} weeks</div>
         <p>${moverText}</p>
-        ${d.axes.some((k) => isNum(d.now[k].score)) ? `<button class="btn" id="share-btn" type="button">Download share card</button>` : ""}
+        ${d.axes.some((k) => isNum(d.now[k].score)) ? `<button class="btn" id="share-btn" type="button">Download share card</button> <a class="btn ghost" href="#/progress/12">▶ 12-week progress check</a>` : ""}
       </div>
     </div>
     ${section("The six scores", "hover a score's data label to see what it's compared against")}
@@ -1275,7 +1448,7 @@ function sessionCard(s, { compact = false, status = null, actions = false, overr
       <div class="st"><span class="ki" aria-hidden="true">${KIND_ICON[s.kind] || "●"}</span>${esc(s.title)}</div></div>
       <div class="sm">${st ? `<span class="adh a-${st[2]}">${st[0]} ${st[1]}</span>` : s.minutes ? `<b>${s.minutes} min</b>` : ""}<span class="it">${st ? esc(status.note) : intensity(s)}</span></div></div>
     ${(compact && off) || !s.steps.length ? "" : `<ul>${s.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
-    ${compact ? "" : `<div class="why">${esc(s.why)}</div>`}
+    ${compact ? "" : `<div class="why">${esc(s.why)} ${off ? "" : learnLink(s.kind)}</div>`}
     ${btns ? `<div class="acts">${btns}</div>` : ""}
   </div>`;
 }
@@ -1357,7 +1530,8 @@ async function renderPlan(app) {
         ${Object.entries({ squat: "Squat", bench_press: "Bench press", deadlift: "Deadlift" }).map(([k, n]) => `<label><span>${n}</span>
           <input type="number" min="10" max="500" step="0.5" name="${k}" value="${p.e1rm_source[k] === "you" ? p.e1rm[k] : ""}" placeholder="${p.e1rm[k] ? fmt.n(p.e1rm[k], 1) + " (estimated)" : "not enough data"}"> kg</label>`).join("")}
         <button class="btn" type="submit">Save</button> <span id="rm-msg" class="muted small"></span></form>`)}
-      ${card("Rules", "", `<ul class="rules">${p.principles.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
+      ${card("Rules", "", `<ul class="rules">${p.principles.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        <a class="learn-link" href="#/learn/zmena">How strong is the evidence for each rule? →</a>`)}
     </div>`;
 
   if ($("#week-share")) shareButton($("#week-share"), () => downloadWeekCard(r));
@@ -1390,6 +1564,512 @@ async function applyFocus() {
   if (focus === "strength") nav.insertBefore(str, run); else nav.insertBefore(run, str);
 }
 applyFocus();
+
+// ================================================================== Learn library
+// Every pick is graded by the evidence behind it. Grades are ordinal, so they use the sequential ramp
+// plus a 5-pip meter and a word: never colour alone.
+const WATCHED_KEY = "zmena.learn.watched";
+const watched = () => { try { return new Set(JSON.parse(localStorage.getItem(WATCHED_KEY) || "[]")); } catch (e) { return new Set(); } };
+const saveWatched = (s) => { try { localStorage.setItem(WATCHED_KEY, JSON.stringify([...s])); } catch (e) { /* private mode */ } };
+const GRADE_SEQ = { strong: 5, moderate: 4, mixed: 3, limited: 2, practice: 1 };
+function gradeBadge(g, grades) {
+  const n = GRADE_SEQ[g], gr = grades[g];
+  return `<span class="grade g-${g}" title="${esc(gr.text)}"><span class="pips" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) =>
+    `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>${esc(gr.label)}<span class="sr"> evidence</span></span>`;
+}
+
+// Topic covers: line art on the colour of the sport it's about (running blue, strength orange, breathwork teal), so the
+// library speaks the same colour language as the charts. Hybrid blends running and strength.
+const TOPIC_ART = {
+  strength: `<svg viewBox="0 0 160 90" aria-hidden="true"><path d="M22 45h116"/><rect x="34" y="22" width="11" height="46" rx="3"/><rect x="48" y="29" width="8" height="32" rx="2.5"/><rect x="115" y="22" width="11" height="46" rx="3"/><rect x="104" y="29" width="8" height="32" rx="2.5"/></svg>`,
+  running: `<svg viewBox="0 0 160 90" aria-hidden="true"><path d="M-4 74c42 0 54-46 92-46s52 24 76 24"/><path d="M-4 88c42 0 54-46 92-46s52 24 76 24" opacity=".45"/><path d="M-4 60c42 0 54-46 92-46s52 24 76 24" opacity=".45"/><circle cx="88" cy="28" r="5" class="fill"/></svg>`,
+  hybrid: `<svg viewBox="0 0 160 90" aria-hidden="true"><circle cx="56" cy="45" r="24"/><circle cx="56" cy="45" r="7"/><path d="M92 31h46M100 45h40M92 59h46"/></svg>`,
+  recovery: `<svg viewBox="0 0 160 90" aria-hidden="true"><path d="M100 16a28 28 0 1 0 26 42 24 24 0 1 1-26-42z"/><path d="M44 22v10M39 27h10M62 44v6M59 47h6" opacity=".7"/><path d="M18 76q10-7 20 0t20 0 20 0" opacity=".55"/></svg>`,
+  breathing: `<svg viewBox="0 0 160 90" aria-hidden="true"><circle cx="80" cy="45" r="11"/><circle cx="80" cy="45" r="23" opacity=".6"/><circle cx="80" cy="45" r="35" opacity=".35"/><circle cx="80" cy="45" r="47" opacity=".18"/></svg>`,
+  nutrition: `<svg viewBox="0 0 160 90" aria-hidden="true"><path d="M50 70c0-30 24-48 60-48 0 34-22 50-54 50"/><path d="M48 74 96 32"/><path d="M70 56l-4-12M82 46l-3-11" opacity=".6"/></svg>`,
+};
+const MEDIA_ICON = {
+  video: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></svg>`,
+  paper: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5.5L12 4.5V14H4z M9.5 2v2.5H12M6 8h4M6 10.5h4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`,
+};
+const LEVEL_NAME = { beginner: "Beginner", intermediate: "Intermediate", deep: "Deep dive" };
+let learnPrev = true; // video previews: on unless switched off in the library
+let learnSheetClose = null, learnSheetClick = null;
+// The sheet lives directly under <body>: inside the animated page, position:fixed would be trapped.
+function learnSheetBox() {
+  let b = document.getElementById("lsheet-root");
+  if (!b) { b = document.createElement("div"); b.id = "lsheet-root"; document.body.appendChild(b); b.addEventListener("click", (e) => learnSheetClick?.(e)); }
+  return b;
+}
+
+function lcover(it) {
+  const img = it.kind === "video" && learnPrev
+    ? `<img src="/api/learn/thumb/${esc(it.youtube)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : "";
+  return `<div class="lcover t-${esc(it.topic)}"><div class="lc-art">${TOPIC_ART[it.topic] || ""}</div>
+    ${it.kind === "paper" ? `<div class="lc-paper"><span>Research paper</span><b>${esc(it.creator)}</b></div>` : ""}${img}
+    <span class="lc-kind">${MEDIA_ICON[it.kind]}${it.kind === "video" ? "Video" : "Paper"}</span></div>`;
+}
+function learnCard(it, grades, seen) {
+  return `<article class="lcard${seen ? " seen" : ""}" id="li-${esc(it.id)}">${lcover(it)}
+    ${seen ? `<span class="lc-seen" title="${it.kind === "video" ? "Watched" : "Read"}" aria-hidden="true">✓</span>` : ""}
+    <div class="lc-body"><h3><button type="button" class="lc-open" data-open="${esc(it.id)}">${esc(it.title)}${seen ? `<span class="sr"> (done)</span>` : ""}</button></h3>
+      <div class="lc-by">${esc(it.creator)}</div>
+      <div class="lc-meta">${gradeBadge(it.grade, grades)}<span class="lc-level">${esc(LEVEL_NAME[it.level] || it.level)}</span></div></div></article>`;
+}
+function learnSheet(it, L, seen) {
+  const g = L.grades[it.grade], verb = it.kind === "video" ? "Watched" : "Read";
+  const src = it.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.cite)}</a>
+    <span class="ls-type">${esc(s.type)}</span><p>${esc(s.finding)}</p></li>`).join("");
+  return `<div class="lsheet-back" data-close></div>
+    <aside class="lsheet" role="dialog" aria-modal="true" aria-labelledby="ls-title">
+      <button class="ls-x" type="button" data-close aria-label="Close">✕</button>
+      ${lcover(it)}
+      <div class="ls-body">
+        <div class="ls-eyebrow">${esc(L.topics[it.topic].label)} · ${esc(LEVEL_NAME[it.level] || it.level)}</div>
+        <h2 id="ls-title">${esc(it.title)}</h2>
+        <div class="lc-by">${esc(it.creator)}${it.channel && it.channel !== it.creator ? ` · on ${esc(it.channel)}` : ""}</div>
+        <p class="ls-take">${esc(it.takeaway)}</p>
+        <div class="ls-actions"><a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${it.kind === "video" ? "Watch on YouTube" : "Read the paper"} ↗</a>
+          <button type="button" class="btn ghost" data-watch="${esc(it.id)}" aria-pressed="${seen}">${seen ? `✓ ${verb}` : `Mark as ${verb.toLowerCase()}`}</button></div>
+        <section class="ls-ev" aria-label="Evidence">
+          <div class="ls-grade">${gradeBadge(it.grade, L.grades)}<span>${esc(g.text)}</span></div>
+          ${it.caveat ? `<div class="ls-caveat"><b>${it.grade === "practice" || it.grade === "limited" ? "What we couldn't verify" : "Keep in mind"}</b>${esc(it.caveat)}</div>` : ""}
+          <h3>What the research says</h3>
+          ${src ? `<ul class="ls-src">${src}</ul>` : `<p class="muted">No study tests this directly.</p>`}
+        </section>
+      </div>
+    </aside>`;
+}
+
+async function renderLearn(app, arg) {
+  const [L, S] = await Promise.all([api("/api/library"), api("/api/settings").catch(() => ({}))]);
+  learnPrev = S.learn_previews !== false;
+  const topics = Object.entries(L.topics), byId = Object.fromEntries(L.items.map((i) => [i.id, i]));
+  const st = { topic: L.topics[arg] ? arg : arg === "zmena" ? "zmena" : "all", q: "", min: 0, hide: false };
+  const text = (i) => `${i.title} ${i.creator} ${i.channel || ""} ${i.takeaway} ${L.topics[i.topic].label}`.toLowerCase();
+  const studies = new Set(L.items.flatMap((i) => i.sources.map((s) => s.id))).size;
+  app.innerHTML = `<div class="learn" id="learn-root">
+    <section class="learn-hero">
+      <div class="lh-main"><div class="eyebrow">Library</div>
+        <h1 class="lh-title">Learn what actually works</h1>
+        <p>Free videos and papers on lifting, running, recovery, breathing and food. Every pick is graded by the research behind it, and says so when something couldn't be checked.</p>
+        <div class="lh-stats"><span><b>${L.items.length}</b>free picks</span><span><b>${studies}</b>studies cited</span>
+          <span><b>${esc(fmt.dshort(L.checked))}</b>links checked</span><span id="lh-progress"></span></div></div>
+      <div class="lh-scale"><div class="ink-label">Evidence scale</div>
+        <ol class="escale">${Object.entries(L.grades).map(([k, g]) => `<li><span class="es-bar" style="--n:${GRADE_SEQ[k]}"></span><b>${esc(g.label)}</b></li>`).join("")}</ol>
+        <details class="lh-how"><summary>How we pick and grade</summary><p>${esc(L.how_we_check)}</p>
+          <dl>${Object.values(L.grades).map((g) => `<dt>${esc(g.label)}</dt><dd>${esc(g.text)}</dd>`).join("")}</dl></details></div>
+    </section>
+    <div class="ltiles" role="group" aria-label="Topics">${topics.map(([k, t]) => `<button type="button" class="ltile t-${k}" data-topic="${k}" aria-pressed="false">
+      <span class="lc-art">${TOPIC_ART[k] || ""}</span><span class="lt-label">${esc(t.label)}</span><span class="lt-n" data-n="${k}"></span>
+      <span class="lt-bar" aria-hidden="true"><i data-bar="${k}"></i></span></button>`).join("")}</div>
+    <div class="lbar">
+      <label class="lsearch"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+        <input id="lf-q" type="search" placeholder="Search: squat, sleep, protein…" aria-label="Search the library"></label>
+      <select id="lf-grade" aria-label="Minimum evidence"><option value="0">Any evidence</option><option value="4">Moderate or better</option><option value="5">Strong only</option></select>
+      <label class="lcheck"><input type="checkbox" id="lf-hide"> Hide done</label>
+      <label class="lcheck" title="Zmena fetches each preview image once and keeps it on this computer"><input type="checkbox" id="lf-prev" ${learnPrev ? "checked" : ""}> Video previews</label>
+    </div>
+    <div id="lview"></div>
+    <p class="empty" id="lf-none" hidden>Nothing matches. Try a broader search or another topic.</p>
+    <section id="lzmena" hidden>
+      <div class="lv-banner t-zmena"><div><h2>How Zmena decides</h2><p>The coach is held to the same standard: this is how well each rule it follows is supported, including the weak ones.</p></div></div>
+      <div class="rules-ev">${L.zmena_rules.map((r) => `<div class="rev"><div class="rev-h"><b>${esc(r.rule)}</b>${gradeBadge(r.grade, L.grades)}</div>
+        ${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
+        ${r.sources.length ? `<div class="small">${r.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.cite)}</a>`).join(" · ")}</div>` : ""}</div>`).join("")}</div>
+    </section>
+    <button type="button" class="lz-cta" data-topic="zmena" id="lz-cta"><span class="ink-label">Our own rules</span>
+      <b>How Zmena decides</b><span>The ${L.zmena_rules.length} rules behind your plan, graded the same way, weak ones included →</span></button>
+    <p class="muted small learn-foot" id="lfoot"></p></div>`;
+  const root = $("#learn-root");
+
+  const shelf = (key, title, sub, items, topic) => !items.length ? "" : `<section class="shelf" aria-label="${esc(title)}">
+    <div class="shelf-h"><div><h2>${esc(title)} <span class="sh-n">${items.length}</span></h2><p>${esc(sub)}</p></div>
+      ${topic ? `<button type="button" class="sh-all" data-topic="${topic}">See all</button>` : ""}
+      <button type="button" class="sh-nav" data-dir="-1" aria-label="Scroll ${esc(title)} left">‹</button><button type="button" class="sh-nav" data-dir="1" aria-label="Scroll ${esc(title)} right">›</button></div>
+    <div class="shelf-row">${items.map((it) => learnCard(it, L.grades, watched().has(it.id))).join("")}</div></section>`;
+  const draw = () => {
+    const now = watched(), view = $("#lview");
+    const home = st.topic === "all" && !st.q && !st.min && !st.hide;
+    let shown = 0;
+    if (st.topic === "zmena") view.innerHTML = "";
+    else if (home) {
+      // the best-backed beginner pick from each topic first, then the next best: a tour, not a repeat of one shelf
+      const pool = topics.map(([k]) => L.items.filter((i) => i.topic === k && i.level === "beginner" && GRADE_SEQ[i.grade] >= 4)
+        .sort((a, b) => GRADE_SEQ[b.grade] - GRADE_SEQ[a.grade]));
+      const start = [];
+      for (let r = 0; start.length < 8 && pool.some((q) => q.length > r); r++) pool.forEach((q) => { if (q[r] && start.length < 8) start.push(q[r]); });
+      view.innerHTML = shelf("start", "Start here", "Beginner picks with the strongest evidence", start)
+        + topics.map(([k, t]) => shelf(k, t.label, t.blurb, L.items.filter((i) => i.topic === k), k)).join("");
+      shown = L.items.length;
+    } else {
+      const items = L.items.filter((i) => (st.topic === "all" || i.topic === st.topic) && GRADE_SEQ[i.grade] >= st.min
+        && (!st.q || text(i).includes(st.q)) && !(st.hide && now.has(i.id)));
+      const t = L.topics[st.topic];
+      view.innerHTML = (t ? `<div class="lv-banner t-${st.topic}"><span class="lc-art">${TOPIC_ART[st.topic] || ""}</span><div><h2>${esc(t.label)}</h2><p>${esc(t.blurb)}</p></div>
+          <button type="button" class="lv-back" data-topic="all">All topics</button></div>`
+        : `<div class="lv-title"><h2>${items.length} ${items.length === 1 ? "pick" : "picks"}</h2></div>`)
+        + `<div class="lgrid">${items.map((it) => learnCard(it, L.grades, now.has(it.id))).join("")}</div>`;
+      shown = items.length;
+    }
+    $("#lzmena").hidden = st.topic !== "zmena";
+    $("#lz-cta").hidden = st.topic === "zmena";
+    $("#lf-none").hidden = shown > 0 || st.topic === "zmena";
+    app.querySelectorAll(".ltile").forEach((b) => {
+      const k = b.dataset.topic, all = L.items.filter((i) => i.topic === k), done = all.filter((i) => now.has(i.id)).length;
+      b.setAttribute("aria-pressed", String(k === st.topic));
+      b.querySelector(".lt-n").textContent = `${all.length} picks${done ? ` · ${done} done` : ""}`;
+      b.querySelector("[data-bar]").style.width = `${(done / all.length) * 100}%`;
+    });
+    $("#lh-progress").innerHTML = `<b>${L.items.filter((i) => now.has(i.id)).length}/${L.items.length}</b>done`;
+    $("#lfoot").textContent = (learnPrev
+      ? "Preview images are fetched once by Zmena on this computer and kept in your data folder; your browser never contacts YouTube for them. "
+      : "Previews are off: nothing loads from YouTube until you open a link. ")
+      + "Links open YouTube or the publisher in a new tab. Not medical advice.";
+    view.querySelectorAll(".shelf-row").forEach(updateNav);
+  };
+  const updateNav = (row) => { // arrows only when there's somewhere to scroll
+    const navs = row.previousElementSibling.querySelectorAll(".sh-nav");
+    navs[0].disabled = row.scrollLeft < 4; navs[1].disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+    navs.forEach((n) => { n.hidden = row.scrollWidth <= row.clientWidth + 4; });
+  };
+  const hashFor = () => "#/learn" + (st.topic === "all" ? "" : "/" + st.topic);
+  const setTopic = (k) => {
+    st.topic = k === st.topic && k !== "all" ? "all" : k; // the pressed tile toggles back to everything
+    history.replaceState(null, "", hashFor()); draw();
+    if (st.topic !== "all") $(".lbar").scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+  };
+  const openSheet = (id) => {
+    const it = byId[id]; if (!it) return;
+    const back = document.activeElement, box = learnSheetBox();
+    box.innerHTML = learnSheet(it, L, watched().has(id));
+    document.body.classList.add("ls-open"); history.replaceState(null, "", "#/learn/" + id);
+    box.querySelector(".ls-x").focus();
+    learnSheetClose = () => {
+      box.innerHTML = ""; document.body.classList.remove("ls-open"); learnSheetClose = null;
+      history.replaceState(null, "", hashFor());
+      const card = $("#li-" + id + " .lc-open"); (card || back)?.focus?.({ preventScroll: true });
+    };
+  };
+  const onClick = (e) => {
+    const t = e.target.closest("[data-open], [data-topic], .sh-nav, [data-close], [data-watch]");
+    if (!t) return;
+    if (t.dataset.open) openSheet(t.dataset.open);
+    else if (t.dataset.topic) { learnSheetClose?.(); setTopic(t.dataset.topic); }
+    else if (t.classList.contains("sh-nav")) { const row = t.closest(".shelf").querySelector(".shelf-row"); row.scrollBy({ left: Number(t.dataset.dir) * row.clientWidth * 0.85, behavior: reducedMotion() ? "auto" : "smooth" }); }
+    else if (t.hasAttribute("data-close")) learnSheetClose?.();
+    else if (t.dataset.watch) {
+      const s = watched(), id = t.dataset.watch, on = !s.has(id), verb = byId[id].kind === "video" ? "Watched" : "Read";
+      on ? s.add(id) : s.delete(id); saveWatched(s);
+      t.setAttribute("aria-pressed", String(on)); t.textContent = on ? `✓ ${verb}` : `Mark as ${verb.toLowerCase()}`;
+      draw();
+    }
+  };
+  root.addEventListener("click", onClick); learnSheetClick = onClick;
+  root.addEventListener("scroll", (e) => { if (e.target.classList?.contains("shelf-row")) updateNav(e.target); }, true);
+  $("#lf-q").addEventListener("input", (e) => { st.q = e.target.value.trim().toLowerCase(); draw(); });
+  $("#lf-grade").addEventListener("change", (e) => { st.min = Number(e.target.value); draw(); });
+  $("#lf-hide").addEventListener("change", (e) => { st.hide = e.target.checked; draw(); });
+  $("#lf-prev").addEventListener("change", async (e) => {
+    const on = e.target.checked, r = await post("/api/settings", { learn_previews: on });
+    if (!r.ok) { e.target.checked = !on; return; }
+    learnPrev = on; draw();
+  });
+  draw();
+  if (byId[arg]) openSheet(arg);
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && learnSheetClose) learnSheetClose(); });
+window.addEventListener("hashchange", () => { if (learnSheetClose) { learnSheetBox().innerHTML = ""; document.body.classList.remove("ls-open"); learnSheetClose = null; } });
+// "Learn why" links from the coach into the library
+const LEARN_FOR = { threshold: "run-8020", intervals: "run-4x4", easy: "run-8020", long: "run-8020", zone2: "run-8020",
+  upper: "st-volume", lower: "st-volume", full: "st-volume", full_b: "st-volume", breath: "br-resonance" };
+const learnLink = (kind, label = "Why this works") => LEARN_FOR[kind] ? `<a class="learn-link" href="#/learn/${LEARN_FOR[kind]}">${label} →</a>` : "";
+
+// ================================================================== Progress check: a story-style recap
+// Full-screen slides that advance on their own (tap, arrows or Space to control; hold or the pause button to stop).
+// Motion language: a logo sting, count-ups that ease out, rises with a 60 ms stagger, one light sweep per slide.
+// Everything respects prefers-reduced-motion: final values at once, no auto-advance.
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const PC_GROUP = { running: ["Running", 1], strength: ["Strength", 2], cycling: ["Cycling", 4], other: ["Other", 5] };
+const PERIOD_NAME = { 4: "Last 4 weeks", 12: "Last 12 weeks", 26: "Last 6 months", 52: "Last 12 months" };
+const split = (text, base = 0) => [...text].map((ch, i) => ch === " " ? " " : `<span class="ch" style="--i:${base + i}">${esc(ch)}</span>`).join("");
+
+function countUp(el, to, digits = 0, dur = 1300) {
+  if (!isNum(to)) { el.textContent = "–"; return; }
+  if (reducedMotion()) { el.textContent = fmt.n(to, digits); return; }
+  const t0 = performance.now(), ease = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / dur);
+    el.textContent = fmt.n(to * ease(k), digits);
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const runCounts = (root) => root.querySelectorAll("[data-count]").forEach((el, i) =>
+  setTimeout(() => countUp(el, Number(el.dataset.count), Number(el.dataset.digits || 0)), 250 + i * 160));
+
+function pcRecord(r) {
+  if (r.time_s) return { what: r.what, value: fmt.dur(r.time_s), note: r.previous_s ? `${fmt.n(r.previous_s - r.time_s)} s faster` : "first on record" };
+  return { what: r.what.replace(" (est. 1RM)", ""), value: `${fmt.n(r.kg, 1)} kg`, note: r.previous_kg ? `+${fmt.n(r.kg - r.previous_kg, 1)} kg est. max` : "first estimate" };
+}
+
+function progressSlides(d) {
+  const S = [], N = d.now, P = d.prev, wk = d.weeks, hasPrev = P.sessions > 0;
+  const range = `${fmt.dshort(d.start)} – ${fmt.dshort(d.end)}`;
+  S.push({ id: "sting", dur: 3600, html: `<div class="pc-sting">
+      <svg class="sting-mark" viewBox="0 0 120 120" aria-hidden="true"><rect class="sm-box" x="6" y="6" width="108" height="108" rx="34"/>
+        <path class="sm-z" d="M35.6 39.2H82.4L37.6 80.4h26.8L86.8 57.2"/><circle class="sm-dot" cx="86.8" cy="57.2" r="9"/></svg>
+      <div class="sting-sweep" aria-hidden="true"></div>
+      <div class="pc-kicker rise" style="--d:1.25s">Your progress check</div>
+      <h2 class="pc-title">${split(PERIOD_NAME[wk] || `Last ${wk} weeks`)}</h2>
+      <div class="pc-sub rise" style="--d:1.9s">${esc(range)}</div></div>` });
+
+  const perWeek = N.days / wk, cols = wk;
+  S.push({ id: "days", dur: 5600, html: `<div class="pc-kicker rise">Showing up</div>
+      <div class="pc-big"><span data-count="${N.days}">0</span></div><div class="pc-label rise" style="--d:.3s">training days</div>
+      <div class="pc-cal ${wk > 12 ? "dense" : wk <= 4 ? "rows" : ""}" style="--cols:${cols}">${d.calendar.map((c, i) =>
+        `<i class="l${c.min === 0 ? 0 : c.min < 30 ? 1 : c.min < 60 ? 2 : 3}" style="--i:${i};--n:${d.calendar.length}" title="${esc(fmt.dshort(c.date))}${c.min ? ` · ${c.min} min` : ""}"></i>`).join("")}</div>
+      <p class="pc-line rise" style="--d:1.6s">That's <b>${fmt.n(perWeek, 1)}</b> a week.${d.streak_weeks >= 2 ? ` <b>${d.streak_weeks} weeks</b> in a row with 3+ days.` : ""}</p>` });
+
+  const groups = Object.entries(N.hours_by_group).filter(([, h]) => h > 0);
+  const diff = N.hours - P.hours;
+  const vs = !hasPrev ? "" : Math.abs(diff) < 0.5 ? `About the same as the ${wk} weeks before.`
+    : diff > 0 ? `<b>${fmt.n(diff, 1)} h more</b> than the ${wk} weeks before.` : `A lighter block than the ${wk} weeks before (${fmt.n(P.hours, 1)} h).`;
+  S.push({ id: "hours", dur: 5600, html: `<div class="pc-kicker rise">Time invested</div>
+      <div class="pc-big"><span data-count="${N.hours}" data-digits="1">0</span><small>h</small></div>
+      <div class="pc-label rise" style="--d:.3s">of training${N.breathwork ? `, plus ${N.breathwork} breathwork session${N.breathwork > 1 ? "s" : ""}` : ""}</div>
+      <div class="pc-split" role="img" aria-label="${esc(groups.map(([g, h]) => `${PC_GROUP[g][0]} ${fmt.n(h, 1)} hours`).join(", "))}">${groups.map(([g, h], i) =>
+        `<span style="--w:${(h / N.hours) * 100}%;--c:${seriesColor(PC_GROUP[g][1])};--i:${i}"></span>`).join("")}</div>
+      <div class="pc-legend rise" style="--d:1.2s">${groups.map(([g, h]) => `<span><i style="background:${seriesColor(PC_GROUP[g][1])}"></i>${PC_GROUP[g][0]} <b>${fmt.n(h, 1)} h</b></span>`).join("")}</div>
+      ${vs ? `<p class="pc-line rise" style="--d:1.5s">${vs}</p>` : ""}` });
+
+  const stats = [];
+  if (N.run_km > 0) stats.push([N.run_km, 1, "km run", N.run_km >= 42.2 ? `about ${fmt.n(N.run_km / 42.195, 1)} marathons` : ""]);
+  if (N.lifted_kg > 0) stats.push([N.lifted_kg, 0, "kg lifted", N.lifted_kg >= 3000 ? `the weight of ${fmt.n(N.lifted_kg / 1500)} cars, at 1.5 t each` : ""]);
+  if (stats.length) S.push({ id: "volume", dur: 5200, html: `<div class="pc-kicker rise">Work done</div>
+      <div class="pc-duo">${stats.map(([v, dg, l, eq], i) => `<div class="rise" style="--d:${0.15 + i * 0.35}s"><div class="pc-big sm"><span data-count="${v}" data-digits="${v < 100 ? dg : 0}">0</span></div>
+        <div class="pc-label">${l}</div>${eq ? `<div class="pc-eq">${eq}</div>` : ""}</div>`).join("")}</div>` });
+
+  const F = { ...d.fitness, series: d.fitness.series || [] };
+  // history that starts inside the period has no "before" to compare with: show it as built from the first day
+  const fresh = !isNum(F.from) && F.since && F.since > d.start && F.series.length >= 7;
+  if (fresh) { F.from = F.series[0]; }
+  if (isNum(F.from) && isNum(F.to) && F.series.length >= 7 && (F.from > 1 || fresh)) {
+    const pct = fresh ? 0 : ((F.to - F.from) / F.from) * 100, up = pct >= 1, flat = !fresh && Math.abs(pct) < 1;
+    const W = 640, H = 200, lo = Math.min(...F.series) * 0.92, hi = Math.max(...F.series) * 1.04;
+    const pts = F.series.map((v, i) => `${((i / (F.series.length - 1)) * W).toFixed(1)},${(H - ((v - lo) / (hi - lo || 1)) * H).toFixed(1)}`);
+    const why = fresh ? `Built from zero since your first session on ${esc(fmt.dshort(F.since))}. It grows from weeks of steady training.`
+      : up || flat ? "It builds from weeks of steady training, not single big sessions."
+      : hasPrev && P.run_km - N.run_km > 10 ? `It follows your training load, and running went from ${fmt.n(P.run_km)} km to ${fmt.n(N.run_km)} km.`
+      : "It follows your recent training load, so lighter weeks show up here first.";
+    S.push({ id: "fitness", dur: 5600, html: `<div class="pc-kicker rise">Fitness</div>
+      <h2 class="pc-head rise" style="--d:.15s">${fresh ? `Fitness built to ${fmt.n(F.to, 1)}` : flat ? "Fitness held steady" : up ? `Fitness up ${fmt.n(pct)}%` : `Fitness eased ${fmt.n(-pct)}%`}</h2>
+      <svg class="pc-line-chart" viewBox="-8 -12 ${W + 16} ${H + 24}" role="img" aria-label="Fitness from ${fmt.n(F.from, 1)} to ${fmt.n(F.to, 1)}">
+        <polyline points="${pts.join(" ")}" pathLength="1"/><circle cx="${pts[pts.length - 1].split(",")[0]}" cy="${pts[pts.length - 1].split(",")[1]}" r="7"/></svg>
+      <div class="pc-ends rise" style="--d:1.4s"><span>${fmt.n(F.from, 1)}<small>${esc(fmt.dshort(fresh ? F.since : d.start))}</small></span><span>${fmt.n(F.to, 1)}<small>today</small></span></div>
+      <p class="pc-line rise" style="--d:1.7s">${why}</p>` });
+  }
+
+  if (d.changes.length) {
+    const best = d.changes[0], gain = best.change > 0, worst = d.changes[d.changes.length - 1];
+    const flat = !gain && worst.change > -2; // every axis within a point of where it was
+    S.push({ id: "shape", dur: 6200, html: `<div class="pc-kicker rise">Your shape</div>
+      <h2 class="pc-head rise" style="--d:.15s">${gain ? `${esc(best.label)} <span class="up">${fmt.signed(best.change)}</span>` : flat ? "Your shape held steady" : "Your shape shifted"}</h2>
+      <div class="pc-hex-wrap"><svg class="pc-hex" viewBox="0 0 360 330" aria-hidden="true"></svg></div>
+      <div class="pc-key rise" style="--d:1.6s"><i class="now"></i>now <i class="then"></i>${esc((PERIOD_NAME[wk] || "").replace(/^last /i, "").toLowerCase() || `${wk} weeks`)} ago</div>
+      <p class="pc-line rise" style="--d:1.9s">${gain ? `Your biggest gain, from ${best.from} to ${best.to}.` : flat ? "No axis moved by more than a point."
+        : `Nothing rose this time; ${esc(worst.label)} eased from ${worst.from} to ${worst.to}. Steady weeks bring it back.`}${d.changes.filter((c) => c.change > 0).length > 1
+        ? ` Also up: ${d.changes.slice(1).filter((c) => c.change > 0).slice(0, 2).map((c) => `${esc(c.label)} ${fmt.signed(c.change)}`).join(", ")}.` : ""}</p>`,
+      enter: (root) => drawHexMorph(root.querySelector(".pc-hex"), d.shape, best.axis) });
+  }
+
+  if (d.records.length) {
+    const R = d.records.slice(0, 5).map(pcRecord), more = d.records.length - R.length;
+    S.push({ id: "records", dur: 5200 + R.length * 250, html: `<div class="pc-kicker rise">New records</div>
+      <div class="pc-big sm"><span data-count="${d.records.length}">0</span></div><div class="pc-label rise" style="--d:.2s">personal record${d.records.length > 1 ? "s" : ""}</div>
+      <ul class="pc-list">${R.map((r, i) => `<li class="rise" style="--d:${0.6 + i * 0.18}s"><span>${esc(r.what)}</span><b>${esc(r.value)}</b><em>${esc(r.note)}</em></li>`).join("")}</ul>
+      ${more > 0 ? `<p class="pc-line rise" style="--d:${0.6 + R.length * 0.18}s">+ ${more} more in your records.</p>` : ""}` });
+  }
+
+  if (d.unlocked.length) {
+    S.push({ id: "skills", dur: 5000, html: `<div class="pc-kicker rise">Skills unlocked</div>
+      <h2 class="pc-head rise" style="--d:.15s">${d.unlocked.length} level${d.unlocked.length > 1 ? "s" : ""} up</h2>
+      <div class="pc-badges">${d.unlocked.slice(0, 8).map((u, i) => `<span class="pop" style="--d:${0.5 + i * 0.12}s"><b>L${u.level}</b>${esc(u.name)}</span>`).join("")}</div>` });
+  }
+
+  if (d.adherence.planned && isNum(d.adherence.pct)) {
+    const p = d.adherence.pct, C = 2 * Math.PI * 70;
+    S.push({ id: "plan", dur: 5000, html: `<div class="pc-kicker rise">Plan vs reality</div>
+      <div class="pc-ring"><svg viewBox="0 0 170 170" aria-hidden="true"><circle cx="85" cy="85" r="70" class="bg"/>
+        <circle cx="85" cy="85" r="70" class="fg" style="--len:${(C * Math.min(p, 100)) / 100};--c:${C}" transform="rotate(-90 85 85)"/></svg>
+        <div><span data-count="${p}">0</span><small>%</small></div></div>
+      <p class="pc-line rise" style="--d:1.2s">of planned sessions done${p >= 80 ? ". That's what makes plans work." : p >= 50 ? ". Moving sessions counts; life happens." : ". The plan adapts to the days you can actually train."}</p>` });
+  }
+
+  const A = d.archetype, changed = A.then.name !== A.now.name && A.then.name !== "Getting started";
+  const od = isNum(d.overall.from) && isNum(d.overall.to) ? d.overall.to - d.overall.from : null;
+  S.push({ id: "finale", dur: 0, html: `<div class="pc-kicker rise">${changed ? `From ${esc(A.then.name)} to` : "You are"}</div>
+      <h2 class="pc-arch">${split(A.now.name.toUpperCase())}</h2>
+      <p class="pc-line rise" style="--d:1.1s">${esc(A.now.line)}</p>
+      ${isNum(d.overall.to) ? `<div class="pc-score rise" style="--d:1.4s">${esc(d.overall_name)} <b data-count="${d.overall.to}">0</b>${od ? ` <span class="${od > 0 ? "up" : "down"}">${fmt.signed(od)}</span>` : ""}</div>` : ""}
+      <div class="pc-actions rise" style="--d:1.8s"><button class="btn" type="button" data-pc="share">Download card</button>
+        <button class="btn ghost" type="button" data-pc="replay">Watch again</button><button class="btn ghost" type="button" data-pc="close">Done</button></div>
+      <div class="pc-periods rise" style="--d:2s"><span>See another period:</span>${[4, 12, 26, 52].filter((w) => w !== wk).map((w) =>
+        `<button type="button" data-weeks="${w}">${PERIOD_NAME[w].replace("Last ", "")}</button>`).join("")}</div>` });
+  return S;
+}
+
+function drawHexMorph(svg, sh, hot) {
+  const cx = 180, cy = 168, R = 118, n = sh.axes.length;
+  const pt = (i, v) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / n; return [cx + Math.cos(a) * R * (v / 100), cy + Math.sin(a) * R * (v / 100)]; };
+  const poly = (vals) => vals.map((v, i) => pt(i, v ?? 0).map((x) => x.toFixed(1)).join(",")).join(" ");
+  const then = sh.axes.map((k) => sh.then[k] ?? sh.now[k] ?? 0), now = sh.axes.map((k) => sh.now[k] ?? 0);
+  let s = [40, 70, 100].map((r) => `<polygon class="grid" points="${poly(sh.axes.map(() => r))}"/>`).join("");
+  s += `<polygon class="then" points="${poly(then)}"/><polygon class="now" points="${poly(then)}"/>`;
+  sh.axes.forEach((k, i) => {
+    const [x, y] = pt(i, 128);
+    s += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="${k === hot ? "hot" : ""}" text-anchor="middle" dominant-baseline="middle">${esc(sh.labels[k])}</text>`;
+  });
+  svg.innerHTML = s;
+  const el = svg.querySelector(".now");
+  if (reducedMotion()) { el.setAttribute("points", poly(now)); return; }
+  const t0 = performance.now() + 500, dur = 1400, ease = (x) => 1 - Math.pow(1 - x, 4);
+  const step = (t) => {
+    const k = Math.max(0, Math.min(1, (t - t0) / dur)), e = ease(k);
+    el.setAttribute("points", poly(then.map((v, i) => v + (now[i] - v) * e)));
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+let pcState = null, pcToken = 0;
+async function openProgress(weeks = 4) {
+  closeProgress(false);
+  const token = ++pcToken; // a later open, or a close, while this one loads wins
+  const d = await api(`/api/progress?weeks=${weeks}`);
+  if (token !== pcToken) return;
+  const ov = document.createElement("div");
+  ov.className = "pc-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Progress check");
+  if (d.empty) {
+    ov.innerHTML = `<div class="pc-stage"><div class="pc-slide on"><div class="pc-kicker">Progress check</div><h2 class="pc-head">Not enough yet</h2>
+      <p class="pc-line">${esc(d.message)}</p><div class="pc-actions"><button class="btn" type="button" data-pc="close">Close</button></div></div></div>`;
+    document.body.appendChild(ov); document.body.classList.add("pc-open");
+    ov.querySelector("[data-pc=close]").addEventListener("click", () => closeProgress());
+    const keys = (e) => { if (e.key === "Escape") closeProgress(); };
+    document.addEventListener("keydown", keys);
+    pcState = { ov, timer: null, keys }; ov.querySelector("button").focus();
+    return;
+  }
+  const slides = progressSlides(d), reduce = reducedMotion();
+  ov.innerHTML = `<div class="pc-bars">${slides.map(() => `<span><i></i></span>`).join("")}</div>
+    <div class="pc-top"><span class="pc-brand">zmena · progress check</span>
+      <button class="pc-icon" type="button" data-pc="pause" aria-label="Pause">❚❚</button><button class="pc-icon" type="button" data-pc="close" aria-label="Close">✕</button></div>
+    <div class="pc-stage">${slides.map((s, i) => `<section class="pc-slide pc-${s.id}" data-i="${i}" aria-hidden="true">${s.html}</section>`).join("")}</div>
+    <button class="pc-nav prev" type="button" aria-label="Previous"></button><button class="pc-nav next" type="button" aria-label="Next"></button>
+    <div class="pc-live sr" aria-live="polite"></div>`;
+  document.body.appendChild(ov); document.body.classList.add("pc-open");
+  const st = pcState = { ov, slides, i: -1, timer: null, left: 0, started: 0, paused: reduce, d, weeks };
+  const bars = [...ov.querySelectorAll(".pc-bars i")];
+  const setPaused = (p) => {
+    st.paused = p; ov.classList.toggle("paused", p);
+    const b = ov.querySelector("[data-pc=pause]"); b.textContent = p ? "▶" : "❚❚"; b.setAttribute("aria-label", p ? "Play" : "Pause");
+    clearTimeout(st.timer);
+    if (p) { st.left -= performance.now() - st.started; } else schedule(st.left);
+  };
+  const schedule = (ms) => {
+    clearTimeout(st.timer);
+    if (!slides[st.i].dur || st.paused) return;
+    st.started = performance.now(); st.left = ms;
+    st.timer = setTimeout(() => go(st.i + 1), ms);
+  };
+  const go = (i) => {
+    if (i < 0) i = 0;
+    if (i >= slides.length) return;
+    const prev = ov.querySelector(".pc-slide.on");
+    if (prev) { prev.classList.remove("on"); prev.setAttribute("aria-hidden", "true"); }
+    st.i = i;
+    const el = ov.querySelector(`.pc-slide[data-i="${i}"]`);
+    // restart CSS animations by re-inserting the content
+    el.innerHTML = slides[i].html; el.classList.add("on"); el.setAttribute("aria-hidden", "false");
+    bars.forEach((b, j) => { b.style.animation = "none"; b.style.width = j < i ? "100%" : "0"; });
+    const bar = bars[i]; void bar.offsetWidth;
+    if (slides[i].dur && !reduce) { bar.style.width = ""; bar.style.animation = `pc-fill ${slides[i].dur}ms linear forwards`; }
+    else bar.style.width = "100%";
+    runCounts(el);
+    if (slides[i].enter) slides[i].enter(el);
+    wireFinale(el);
+    ov.querySelector(".pc-live").textContent = `Slide ${i + 1} of ${slides.length}: ${el.querySelector(".pc-kicker")?.textContent || ""}`;
+    schedule(slides[i].dur);
+  };
+  const wireFinale = (el) => {
+    el.querySelectorAll("[data-pc]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (b.dataset.pc === "close") closeProgress();
+      if (b.dataset.pc === "replay") go(0);
+      if (b.dataset.pc === "share") shareButtonOnce(b, () => downloadProgressCard(d));
+    }));
+    el.querySelectorAll("[data-weeks]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openProgress(Number(b.dataset.weeks)); }));
+  };
+  const tap = (dir) => () => { if (st.justHeld) { st.justHeld = false; return; } go(st.i + dir); }; // a hold isn't a tap
+  ov.querySelector(".pc-nav.next").addEventListener("click", tap(1));
+  ov.querySelector(".pc-nav.prev").addEventListener("click", tap(-1));
+  ov.querySelector(".pc-top [data-pc=close]").addEventListener("click", () => closeProgress());
+  ov.querySelector(".pc-top [data-pc=pause]").addEventListener("click", () => setPaused(!st.paused));
+  let hold = null; // press and hold on the slide to pause, like stories; buttons keep their own meaning
+  ov.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".pc-top, [data-pc], [data-weeks]") || st.paused) return;
+    hold = setTimeout(() => { hold = "held"; st.justHeld = true; setPaused(true); }, 220);
+  });
+  const release = () => { if (hold === "held") setPaused(false); else clearTimeout(hold); hold = null; };
+  ov.addEventListener("pointerup", release); ov.addEventListener("pointercancel", release);
+  st.keys = (e) => {
+    if (e.key === "Escape") closeProgress();
+    else if (e.key === "ArrowRight") go(st.i + 1);
+    else if (e.key === "ArrowLeft") go(st.i - 1);
+    else if (e.key === " " && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); setPaused(!st.paused); }
+  };
+  document.addEventListener("keydown", st.keys);
+  if (reduce) ov.classList.add("paused");
+  ov.querySelector("[data-pc=pause]").textContent = reduce ? "▶" : "❚❚";
+  ov.querySelector(".pc-top [data-pc=close]").focus({ preventScroll: true });
+  go(0);
+}
+function shareButtonOnce(btn, make) {
+  if (btn.disabled) return;
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Drawing…";
+  Promise.resolve().then(make).catch(() => alert("Sorry, the share card could not be drawn in this browser."))
+    .finally(() => { btn.disabled = false; btn.textContent = label; });
+}
+function closeProgress(updateHash = true) {
+  pcToken++; // cancels an open still loading
+  if (!pcState) return;
+  clearTimeout(pcState.timer);
+  if (pcState.keys) document.removeEventListener("keydown", pcState.keys);
+  pcState.ov.remove(); pcState = null;
+  document.body.classList.remove("pc-open");
+  if (updateHash && location.hash.startsWith("#/progress")) history.replaceState(null, "", "#/");
+}
+async function renderProgress(app, arg) {
+  await renderToday(app);
+  openProgress(Number(arg) || 4);
+}
+window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/progress")) closeProgress(false); });
+
+function progressCardBody(d) {
+  const N = d.now, A = d.archetype.now;
+  const stat = (x, label, value) => `<g transform="translate(${x} 300)"><text font-size="17" font-weight="600" letter-spacing="2" fill="${CARD.text3}">${label}</text>
+    <text y="84" ${D} font-size="92" font-weight="700" fill="${CARD.text}">${value}</text></g>`;
+  const third = N.run_km > 0 ? ["KM RUN", fmt.n(N.run_km, N.run_km < 100 ? 1 : 0)] : ["KG LIFTED", fmt.n(N.lifted_kg)];
+  const wins = d.records.slice(0, 3).map(pcRecord).map((r) => `${r.what} ${r.value}`);
+  return `<text x="64" y="96" font-size="18" font-weight="600" letter-spacing="3" fill="${CARD.accent}">MY PROGRESS CHECK · ${esc((PERIOD_NAME[d.weeks] || "").toUpperCase())}</text>
+    <text x="64" y="176" ${D} font-size="72" font-weight="700" fill="${CARD.text}">${esc(A.name.toUpperCase())}</text>
+    <text x="64" y="218" font-size="21" fill="${CARD.text2}">${esc(fmt.dshort(d.start))} – ${esc(fmt.dshort(d.end))}${isNum(d.overall.to) ? ` · ${esc(d.overall_name)} ${d.overall.to}` : ""}</text>
+    ${stat(64, "TRAINING DAYS", N.days)}${stat(330, "HOURS", fmt.n(N.hours, 1))}${stat(600, third[0], third[1])}
+    <g transform="translate(910 300)"><text font-size="17" font-weight="600" letter-spacing="2" fill="${CARD.text3}">RECORDS</text>
+      ${wins.length ? wins.map((w, i) => `<text y="${44 + i * 36}" font-size="21" fill="${CARD.text}"><tspan fill="${CARD.up}">●</tspan> ${esc(w.length > 22 ? w.slice(0, 21) + "…" : w)}</text>`).join("")
+        : `<text y="44" font-size="21" fill="${CARD.text2}">Building the base.</text>`}</g>`;
+}
+function downloadProgressCard(d) { return downloadCard(progressCardBody(d), `zmena-progress-${d.weeks}w-${d.end}.png`); }
 
 // ---------- share cards: 1200×630 PNGs in the ink style. An SVG drawn as an image can't load
 // web fonts, so Barlow Condensed is fetched once and embedded as base64.

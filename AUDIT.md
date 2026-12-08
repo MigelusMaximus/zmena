@@ -147,6 +147,29 @@ Verification:
 - both share cards downloaded and inspected;
 - reduced motion confirmed to switch every animation off.
 
+## 10. Sprint 9 review
+
+| # | Sev | Finding | Evidence | Status |
+|---|---|---|---|---|
+| R11 | 🔴 | Progress check finale: "Download card", "Watch again" and the period chips couldn't be clicked; the invisible tap zones sat on top. An animated wrapper creates its own stacking context, so the buttons' z-index didn't help | Browser test: share click timed out; `elementFromPoint` hit the tap zone | **Fixed.** The slide layer sits above the tap zones and only real controls take clicks. Regression check on every finale control |
+| R12 | 🟠 | Opening the progress check twice quickly, or closing it while it loaded, could leave an extra overlay | Code review, then a browser test | **Fixed.** Only the latest open survives. Tested |
+| R13 | 🟠 | The empty-database progress check couldn't be closed with Esc | Browser test on the empty server | **Fixed** |
+| R14 | 🟠 | Copy: "No axis moved by more than a point" even when an axis dropped a lot; a 12-month check on 5 months of history would have said "fitness up 3,950%" | Real-data and demo runs | **Fixed.** Honest wording for a decline; "built from zero since…" when there is no before. Unit tests |
+| R15 | 🟡 | Records list overflowed the screen at 7 records; the calendar was transposed for 4 weeks; the "%" sat under the number | Slide screenshots | **Fixed** |
+| R16 | 🟡 | Sleep timeline: a blank box when there was no data (pre-existing) | Chart-tools test | **Fixed.** "No data yet" |
+| R17 | 🟡 | Full-screen chart stayed small: the animated page wrapper trapped `position: fixed` | Browser test (chart 240 px tall) | **Fixed.** The card moves to the page root while expanded, then goes back |
+| R18 | 🟠 | The Library was a wall of 29 text cards: no images, every card carrying its takeaway, caveat and sources, with the grading method on top | Founder feedback; full-page screenshot | **Redesigned.** Tiles, shelves and media cards with previews; details in a sheet. Tested with 24 browser checks on phone, tablet and desktop, on real, empty and demo data |
+| R19 | 🟡 | Previews could have leaked a request to YouTube from the browser, or turned the server into an open image proxy | Design review | **Prevented.** The server fetches only ids in the catalogue, caches them, and backs off after a failure. A switch turns previews off. Unit tests stub the network; a browser test asserts no third-party requests |
+| E1 | ℹ️ | Evidence check of our own rules: readiness-based adjustment and planned deloads are graded *limited*, and ACWR *mixed* | Library, Coleman 2024 RCT, Impellizzeri 2020 | **Disclosed** in the app. Product decision pending: keep deloads optional? |
+
+Verification:
+- 52 unit tests;
+- HTTP smoke test plus 60 parallel requests (including progress) on the real, empty and demo servers, with 0 failures;
+- the progress story played on desktop and phone, at 4, 12 and 52 weeks, on real and demo data, with 18 control checks each, plus reduced motion and the empty state;
+- 30 chart-tool checks at 390, 1024, 1280 and 1440 px;
+- screenshots of 12 pages in 5 server, theme and viewport setups, with no JavaScript errors;
+- all 64 library links verified online.
+
 ---
 
 ## How we verified

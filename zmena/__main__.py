@@ -9,6 +9,7 @@ Usage:
     python -m zmena serve [--port N]   open the dashboard
     python -m zmena demo               try Zmena with a made-up athlete (no watch needed)
     python -m zmena devices            list what Windows shows under "This PC"
+    python -m zmena check-library      re-verify every video and study link in the Learn library
 """
 
 import argparse
@@ -121,6 +122,7 @@ def main(argv=None):
     dm.add_argument("--port", type=int, default=8765)
     dm.add_argument("--no-browser", action="store_true")
     sub.add_parser("devices", help="list devices under 'This PC'")
+    sub.add_parser("check-library", help="re-verify every link in the Learn library (needs internet)")
     args = p.parse_args(argv)
 
     if args.cmd == "watch":
@@ -179,6 +181,14 @@ def main(argv=None):
         from .garmin_mtp import list_devices
         for name in list_devices():
             print(name)
+    elif args.cmd == "check-library":
+        from . import library
+        problems = library.validate()
+        for x in problems:
+            print("INVALID", x)
+        bad = library.check_online()
+        print(f"{len(problems)} catalogue problem(s), {bad} broken link(s)")
+        sys.exit(1 if problems or bad else 0)
 
 
 if __name__ == "__main__":

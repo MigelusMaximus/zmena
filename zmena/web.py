@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import DATA_DIR, DB_PATH
 from . import science as sci
-from . import athlete, coach, goals, insights, nutrition, trends
+from . import athlete, coach, goals, insights, library, nutrition, progress, trends
 from . import settings as user_settings
 from .analytics import analyze_activity, athlete_profile, current_vdot, session_rpe
 from .db import connect
@@ -62,6 +62,7 @@ def use_data_dir(folder: Path):
     DB_PATH, NUTRITION_IMPORTS = folder / "zmena.db", folder / "imports" / "nutrition"
     user_settings.PATH, user_settings.RPE_PATH = folder / "settings.json", folder / "rpe.json"
     coach.PLANS_PATH = folder / "plans.json"
+    library.THUMBS = folder / "cache" / "thumbs"
 
 
 def _rpe_prompt(conn):
@@ -258,7 +259,8 @@ def report_api():
 @app.get("/api/settings")
 def settings_get():
     s = user_settings.load()
-    return {"focus": s.get("focus"), "birth_year": s.get("birth_year"), "goal_shape": s.get("goal_shape")}
+    return {"focus": s.get("focus"), "birth_year": s.get("birth_year"), "goal_shape": s.get("goal_shape"),
+            "learn_previews": s.get("learn_previews", True)}
 
 
 @app.get("/api/goals")
@@ -286,6 +288,28 @@ def settings_api(values: dict = Body(...)):
         return user_settings.update(values)
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc))
+
+
+@app.get("/api/progress")
+def progress_api(weeks: int = 4):
+    return progress.progress_check(db(), weeks)
+
+
+@app.get("/api/library")
+def learn_library():
+    return library.load()
+
+
+@app.get("/api/learn/thumb/{video_id}")
+def learn_thumb(video_id: str):
+    """A video's preview image, fetched once by this server and kept in the data folder, so the browser
+    never talks to YouTube. Only ids in the catalogue are fetched, and only while previews are switched on."""
+    if not user_settings.load().get("learn_previews", True):
+        raise HTTPException(404, "previews are off")
+    path = library.thumbnail(video_id)
+    if not path:
+        raise HTTPException(404, "no preview")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=2592000"})
 
 
 @app.get("/api/science")

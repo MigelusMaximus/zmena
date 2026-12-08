@@ -127,8 +127,20 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - [x] Fixed: Plan hero stats overlapped "Add to calendar" between 1151 and ~1300 px wide
 - [x] Demo athlete: cadence now follows pace (167–173 steps/min) instead of a flat 170
 
-### Backlog
-- macOS watch sync
+### Sprint 9: "Progress you can feel, science you can check" (done 2026-12-08)
+- [x] **Progress check**: a full-screen story of the last 4 weeks, 12 weeks, 6 months or 12 months. It shows days trained (a calendar that fills in), hours by sport, km and kg, the fitness curve drawing itself, the hexagon morphing from then to now, records, skills unlocked and plan adherence, then your archetype and a share card. Controls: tap left or right, hold to pause, ←/→/Space/Esc. Reduced motion shows final values with no auto-advance. Open it from Today, from Shape (12 weeks), or at `#/progress/<weeks>`
+- [x] Every number in it comes from the same code as the rest of the app (shape, load, records, skills, adherence), and tests check that it agrees. When the history is shorter than the period it says "built from zero since…" instead of a fake percentage. A decline is described neutrally
+- [x] **Library** (`#/learn`): 29 free videos and papers across strength, running, hybrid, recovery, breathing and nutrition. Each has an evidence grade (strong, moderate, mixed, limited, or coaching practice) with the studies behind it, and a "what we couldn't check" caveat whenever it falls short of strong. It also shows Zmena's own 8 coaching rules with their grades. You can mark items done (stored locally), and plan sessions link to the relevant item
+- [x] Library v2, after feedback that v1 was a wall of text:
+  - a hero with the evidence scale as a picture, and the method one click away;
+  - six topic tiles with their own line art in the sport's colour;
+  - a "Start here" shelf that tours every topic, then one sideways-scrolling shelf per topic;
+  - media cards showing only the preview, title, creator and grade; the takeaway, caveat and studies open in a side sheet (a bottom sheet on phones) with a deep link.
+
+  Video previews are fetched by the Zmena server once, cached in `data/cache/thumbs`, and can be switched off. The browser never contacts YouTube. Papers and the no-preview mode get drawn covers.
+- [x] `python -m zmena check-library` re-verifies the catalogue: every YouTube video is still published by the channel we credit (oEmbed), and every DOI resolves (Crossref). Tests enforce the honesty rules offline
+- [x] **Charts**: time-range chips (4W, 3M, 6M, 1Y, All, remembered per chart), legend entries that show or hide a series, a table view, CSV export, full screen, and on per-run charts a click opens that run. Fitness and form share one range
+- [x] Fixed: the sleep timeline was a blank box when there was no data; x-axis dates could collide on narrow cards
 - Auto-sync when the watch is plugged in (tray app)
 - Garmin Connect / Strava export import for full history
 - Body Battery decoding, sleep-need model, HRV trend with smallest worthwhile change
@@ -152,3 +164,5 @@ app. They want to get stronger and fitter without overreaching, and they don't w
 - **2026-12-08** Interference is a placement cost, not a hard rule. The plan prefers 48 h between heavy legs and key runs, but a tight week can still fit everything.
 - **2026-12-08** The demo athlete goes through the real analysis pipeline, so demo screenshots never drift from what users see. Public material never uses real training data.
 - **2026-12-08** Design v2: the product had the look of a generic admin template. Zmena now owns an ink frame and a condensed "scoreboard" face for numbers, while body text stays in the system font for readability. Chart colours are unchanged (validated palette). The font is bundled because the app is local-first.
+- **2026-12-08** The Library only lists free content, and every item states its evidence grade. "Coaching practice" is an honest grade, not a failure: it means experienced coaches agree but no trial has tested it. We grade our own rules the same way. Two come out weak (readiness-based adjustment: limited; planned deloads: limited, since a 2024 RCT found no benefit), and we say so in the app.
+- **2026-12-08** The progress check celebrates without inventing: a period that starts before your history shows "built from zero", a drop is described as a fact and a way back, and nothing shames a quiet month.

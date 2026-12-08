@@ -56,6 +56,23 @@ a poster headline, so that one short sentence may be Barlow Condensed. The font 
 as an image can't load web fonts. Every card carries the wordmark and "free and local · see what's changing", and public
 copies are made from the demo athlete only.
 
+## Motion
+Motion marks progress; it never decorates. Everyday motion is small: rings fill, meters grow, pages rise 8 px.
+
+The **progress check** is the one place Zmena gets theatrical, like a year-in-review story, but it stays minimal: ink
+background, one idea per slide, and one big number in Barlow Condensed.
+
+- **The sting** (about 2.3 s), in this order:
+  1. The logo draws itself: the tile's outline traces and fills, the Z strokes on, and the dot pops.
+  2. A light sweep crosses the tile, and the mark settles up into place.
+  3. The period title rises letter by letter, 45 ms apart, each letter coming out of a slight blur and tilt.
+- **Big numbers punch in**: they scale up from 0.6 out of a blur with a small overshoot.
+- **Numbers count up** with ease-out (fast, then settling), never linearly. **Lines draw themselves** left to right, and the
+  last point pops. The **hexagon morphs** from then to now, and the axis that grew most turns green.
+- **Rhythm**: 5–6 s per slide, with a progress bar per slide. You can always pause (hold, or Space) and go back (tap left).
+- **Reduced motion**: every animation is off and final values show at once; nothing advances by itself.
+- **Tone**: celebrate what happened and don't invent what didn't. A quiet month gets "lighter block", never a red arrow.
+
 ## Voice
 Zmena talks like a good coach who also read the research.
 

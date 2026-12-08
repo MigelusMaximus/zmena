@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from zmena import DB_PATH, coach, settings, web  # noqa: E402
+from zmena import DB_PATH, coach, library, settings, web  # noqa: E402
 from zmena import science as sci  # noqa: E402
 from zmena.db import connect  # noqa: E402
 
@@ -27,7 +27,7 @@ class Sandbox(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self._saved = (web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH)
+        self._saved = (web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS)
         if self.db_source:
             shutil.copy(self.db_source, self.tmp / "zmena.db")
         web.use_data_dir(self.tmp)
@@ -36,7 +36,7 @@ class Sandbox(unittest.TestCase):
 
     def tearDown(self):
         self._conns.__exit__(None, None, None)
-        web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH = self._saved
+        web.DB_PATH, web.NUTRITION_IMPORTS, settings.PATH, settings.RPE_PATH, coach.PLANS_PATH, library.THUMBS = self._saved
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -343,13 +343,19 @@ class EmptyDatabaseApi(Sandbox):
             "strength": web.strength, "health": web.health, "nutrition": web.nutrition_api,
             "athlete": web.athlete_api, "plan": web.plan_api, "plan.ics": web.plan_ics,
             "adherence": web.adherence_api, "report": web.report_api, "settings": web.settings_get,
-            "goals": web.goals_api, "science": web.science,
+            "goals": web.goals_api, "science": web.science, "library": web.learn_library, "progress": web.progress_api,
         }
         for name, fn in calls.items():
             with self.subTest(endpoint=name):
                 out = fn()
                 self.assertIsNotNone(out)
                 json.dumps(getattr(out, "body", None) and out.body.decode() or out, default=str)
+
+    def test_progress_check_is_empty_not_an_error(self):
+        out = web.progress_api(12)
+        self.assertTrue(out["empty"])
+        self.assertEqual(out["weeks"], 12)
+        self.assertIn("Sync", out["message"])
 
     def test_connections_close_across_threads(self):
         """The web server opens a connection in a worker thread and closes it on the event loop."""
@@ -379,6 +385,173 @@ class EmptyDatabaseApi(Sandbox):
                 with self.assertRaises(HTTPException) as ctx:
                     fn(body)
                 self.assertEqual(ctx.exception.status_code, 400)
+
+
+class LibraryPreviews(Sandbox):
+    """Preview images: fetched by the server, only for catalogue videos, cached in the data folder, and never
+    when switched off. No test touches the network: the fetcher is a stub."""
+
+    JPEG = bytes([0xFF, 0xD8, 0xFF, 0xE0]) + b"0" * 100
+
+    def setUp(self):
+        super().setUp()
+        library._THUMB_FAIL.clear()
+        self.calls = []
+        self.vid = library._raw()["items"][0]["youtube"]
+
+    def fetch(self, body=JPEG, status=200):
+        def f(url, timeout):
+            self.calls.append(url)
+            return status, body
+        return f
+
+    def test_fetches_once_then_serves_from_the_data_folder(self):
+        p = library.thumbnail(self.vid, self.fetch())
+        self.assertEqual(p, self.tmp / "cache" / "thumbs" / f"{self.vid}.jpg")
+        self.assertEqual(p.read_bytes(), self.JPEG)
+        self.assertEqual(library.thumbnail(self.vid, self.fetch()), p)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn(self.vid, self.calls[0])
+
+    def test_never_an_open_proxy(self):
+        for bad in ("dQw4w9WgXcQ", "../../etc/pw", "", "a" * 11, "x" * 40):
+            with self.subTest(id=bad):
+                self.assertIsNone(library.thumbnail(bad, self.fetch()))
+        self.assertEqual(self.calls, [])
+
+    def test_bad_or_failed_download_is_not_cached_and_backs_off(self):
+        self.assertIsNone(library.thumbnail(self.vid, self.fetch(b"<html>not an image")))
+        self.assertIsNone(library.thumbnail(self.vid, self.fetch()))  # within the back-off: no second request
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse((self.tmp / "cache" / "thumbs" / f"{self.vid}.jpg").exists())
+
+    def test_switched_off_means_no_fetch(self):
+        from fastapi import HTTPException
+        settings.update({"learn_previews": False})
+        with self.assertRaises(HTTPException) as ctx:
+            web.learn_thumb(self.vid)
+        self.assertEqual(ctx.exception.status_code, 404)
+        self.assertFalse(web.settings_get()["learn_previews"])
+        with self.assertRaises(ValueError):
+            settings.update({"learn_previews": "yes"})
+
+    def test_previews_default_on(self):
+        self.assertTrue(web.settings_get()["learn_previews"])
+
+
+class ProgressCheck(Sandbox):
+    """The recap must agree with the rest of the app: same activities, same fitness, same records."""
+
+    def setUp(self):
+        super().setUp()
+        from zmena import demo
+        try:
+            demo.build(self.tmp, log=lambda *a: None)
+        except Exception:
+            self.tearDown()
+            raise
+
+    def test_unknown_period_falls_back_to_four_weeks(self):
+        from zmena import progress
+        for bad in (0, 7, -4, 1000):
+            self.assertEqual(progress.progress_check(web.db(), bad)["weeks"], 4)
+
+    def test_counts_match_the_database(self):
+        from zmena import progress
+        from zmena.fitutil import local_date
+        conn = web.db()
+        d = progress.progress_check(conn, 4)
+        self.assertFalse(d["empty"])
+        self.assertEqual(len(d["calendar"]), 28)
+        self.assertEqual(d["calendar"][-1]["date"], date.today().isoformat())
+        days = {c["date"] for c in d["calendar"]}
+        rows = conn.execute("SELECT start_time_t t, sport, sub_sport FROM activities").fetchall()
+        train = [r for r in rows if local_date(r["t"]) in days and r["sub_sport"] != "breathing"]
+        self.assertEqual(d["now"]["sessions"], len(train))
+        self.assertEqual(d["now"]["days"], len({local_date(r["t"]) for r in train}))
+        self.assertEqual(d["now"]["days"], sum(1 for c in d["calendar"] if c["min"] > 0))
+
+    def test_fitness_matches_the_load_chart(self):
+        from zmena import progress, trends
+        conn = web.db()
+        load = trends.daily_load(conn)
+        d = progress.progress_check(conn, 4)
+        self.assertEqual(d["fitness"]["to"], load["ctl"][-1])
+        self.assertEqual(d["fitness"]["series"][-1], d["fitness"]["to"])
+        self.assertEqual(len(d["fitness"]["series"]), 29)  # start day to today
+
+    def test_period_longer_than_history_has_no_before(self):
+        """The demo has ~20 weeks: a 12-month check can't claim a percentage change from nothing."""
+        from zmena import progress
+        d = progress.progress_check(web.db(), 52)
+        self.assertIsNone(d["fitness"]["from"])
+        self.assertGreater(d["fitness"]["since"], d["start"])
+        self.assertEqual(d["changes"], [])
+        self.assertEqual(d["prev"]["sessions"], 0)
+
+    def test_changes_sorted_and_records_shared_with_weekly_report(self):
+        from zmena import progress
+        from zmena.athlete import _ctx
+        conn = web.db()
+        d = progress.progress_check(conn, 12)
+        deltas = [c["change"] for c in d["changes"]]
+        self.assertEqual(deltas, sorted(deltas, reverse=True))
+        for c in d["changes"]:
+            self.assertEqual(c["change"], c["to"] - c["from"])
+        start = date.fromisoformat(d["start"])
+        t0 = progress._end(start)
+        import time as _t
+        self.assertEqual(d["records"], coach.period_records(conn, _ctx(conn), t0, int(_t.time())))
+        self.assertTrue(d["records"], "the demo athlete sets records in 12 weeks")
+
+
+class Library(unittest.TestCase):
+    """The Learn library's honesty rules are enforced, not just written down."""
+
+    def raw(self):
+        from zmena import library
+        return json.loads(json.dumps(library._raw()))  # a deep copy we can break
+
+    def test_catalogue_is_valid(self):
+        from zmena import library
+        self.assertEqual(library.validate(), [])
+
+    def test_every_grade_and_topic_is_used_and_resolved(self):
+        from zmena import library
+        d = library.load()
+        self.assertTrue(all(i["url"].startswith("https://") for i in d["items"]))
+        self.assertTrue(all(s["url"].startswith("https://") for i in d["items"] for s in i["sources"]))
+        self.assertEqual({i["topic"] for i in d["items"]}, set(d["topics"]))
+
+    def test_uncertain_claims_must_say_so(self):
+        from zmena import library
+        d = self.raw()
+        weak = next(i for i in d["items"] if i["grade"] == "limited")
+        weak.pop("caveat")
+        self.assertTrue(any("needs a caveat" in x for x in library.validate(d)))
+
+    def test_graded_claims_need_a_study(self):
+        from zmena import library
+        d = self.raw()
+        d["items"][0]["sources"] = []
+        self.assertTrue(any("cites no study" in x for x in library.validate(d)))
+
+    def test_videos_name_their_channel_and_sources_exist(self):
+        from zmena import library
+        d = self.raw()
+        v = next(i for i in d["items"] if i["kind"] == "video")
+        v.pop("channel")
+        v["sources"] = ["no-such-study"]
+        problems = library.validate(d)
+        self.assertTrue(any("exact channel" in x for x in problems))
+        self.assertTrue(any("unknown source" in x for x in problems))
+
+    def test_deload_rule_admits_the_weak_evidence(self):
+        """Zmena plans deloads; the catalogue must not oversell them."""
+        from zmena import library
+        rule = next(r for r in library.load()["zmena_rules"] if "deload" in r["rule"].lower())
+        self.assertIn(rule["grade"], ("limited", "mixed"))
+        self.assertIn("coleman2024", [s["id"] for s in rule["sources"]])
 
 
 if __name__ == "__main__":

@@ -59,8 +59,14 @@ def _lift_1rm(v):
     return out
 
 
-VALIDATORS = {"lift_1rm": _lift_1rm, "birth_year": _birth_year, "focus": _focus, "goal_shape": _goal_shape, "unavailable_weekdays": _weekdays}
-DEFAULTS = {"focus": "hybrid", "goals": []}
+def _bool(v):
+    if not isinstance(v, bool):
+        raise ValueError("must be true or false")
+    return v
+
+
+VALIDATORS = {"learn_previews": _bool, "lift_1rm": _lift_1rm, "birth_year": _birth_year, "focus": _focus, "goal_shape": _goal_shape, "unavailable_weekdays": _weekdays}
+DEFAULTS = {"focus": "hybrid", "goals": [], "learn_previews": True}
 
 
 def _retry(fn, tries=50):
